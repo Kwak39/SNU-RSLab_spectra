@@ -4,6 +4,7 @@ from __future__ import annotations
 import io
 import hashlib
 import tempfile
+import uuid
 from collections import Counter
 from dataclasses import replace
 from pathlib import Path
@@ -21,6 +22,7 @@ from .workflow import clear_results, nnls_from_subset
 
 
 INPUT_PATCH = 'GATE-2.7.1'
+SVM_VIEW_PATCH = 'SVM-VIEW-2.7.2'
 LOADED_SOURCE_SHA256 = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
 
 
@@ -141,6 +143,111 @@ def _classifier_zip(result):
         return zip_bytes({p.name: p.read_bytes() for p in folder.iterdir() if p.is_file()})
 
 
+def svm_class_templates(data, labels, classes, selected_ids):
+    """Small, frozen TRAIN-only display summaries from actual selected samples."""
+    labels = np.asarray(labels, dtype=str)
+    if len(labels) != len(data.X) or len(data.sample_ids) != len(data.X):
+        raise ValueError('TRAIN Label / sample ID 수가 일치하지 않습니다.')
+    if len(set(data.sample_ids)) != len(data.sample_ids):
+        raise ValueError('TRAIN sample ID가 중복되었습니다.')
+    selected = set(selected_ids)
+    if not selected or not selected.issubset(set(data.sample_ids)):
+        raise ValueError('모델의 실제 TRAIN 선택 목록을 확인할 수 없습니다.')
+    used = np.asarray([sid in selected for sid in data.sample_ids])
+    means, unit_means, counts = [], [], []
+    for label in classes:
+        indices = np.flatnonzero(used & (labels == label))
+        if not len(indices):
+            raise ValueError(f'{label}: 비교용 TRAIN spectrum이 없습니다.')
+        total = np.zeros(len(data.axis)); unit_total = np.zeros(len(data.axis))
+        for start in range(0, len(indices), 256):
+            block = np.asarray(data.X[indices[start:start+256]], dtype=float)
+            norms = np.linalg.norm(block, axis=1)
+            if not np.isfinite(block).all() or np.any(norms == 0):
+                raise ValueError('비교용 TRAIN spectrum에 0 / NaN / Inf가 있습니다.')
+            total += block.sum(axis=0)
+            unit_total += (block/norms[:, None]).sum(axis=0)
+        means.append(total/len(indices)); unit_means.append(unit_total/len(indices)); counts.append(len(indices))
+    return dict(axis=np.array(data.axis, copy=True), classes=list(map(str, classes)),
+                raw_means=np.asarray(means), unit_means=np.asarray(unit_means), counts=counts,
+                method='Per-class mean of actual selected TRAIN spectra; L2 view averages per-spectrum L2-normalized TRAIN rows.',
+                patch=SVM_VIEW_PATCH)
+
+
+def prediction_row(event, count):
+    selected = (event or {}).get('selection', {}).get('rows', [])
+    if not selected:
+        return None
+    row = selected[0]
+    return int(row) if isinstance(row, (int, np.integer)) and not isinstance(row, bool) and 0 <= row < count else None
+
+
+def svm_overlay_data(result, row, normalization='L2'):
+    if not 0 <= row < len(result['data'].X):
+        raise ValueError('유효하지 않은 TEST 행입니다.')
+    templates = result.get('comparison_templates')
+    if templates is None:
+        raise ValueError('이 결과에는 학습 대표 spectrum이 없습니다. SVM을 다시 학습하고 TEST 예측을 실행하세요.')
+    svm_core.match_axis(result['data'].axis, templates['axis'])
+    top_index = int(result['ranks'][row, 0])
+    label = str(result['classes'][top_index])
+    if label not in templates['classes']:
+        raise ValueError('예측 클래스의 학습 대표 spectrum이 없습니다. 다시 학습하세요.')
+    index = templates['classes'].index(label)
+    observed = np.array(result['data'].X[row], dtype=float, copy=True)
+    if normalization == 'L2':
+        reference = np.array(templates['unit_means'][index], copy=True)
+        for values in (observed, reference):
+            norm = np.linalg.norm(values)
+            if norm > 0:
+                values /= norm
+    elif normalization == 'Original':
+        reference = np.array(templates['raw_means'][index], copy=True)
+    else:
+        raise ValueError('그래프 정규화는 L2 또는 Original을 선택하세요.')
+    return dict(axis=np.asarray(templates['axis']), observed=observed, reference=reference,
+                sample_id=result['data'].sample_ids[row], true_label=result['labels'][row],
+                top_class=label, top_score=float(result['probabilities'][row,top_index]),
+                count=int(templates['counts'][index]), normalization=normalization,
+                zero=bool(result['zero'][row]))
+
+
+def svm_overlay_figure(data):
+    figure, axis = plt.subplots(figsize=(12.3, 3.2), dpi=300)
+    for values, label, color in [(data['observed'], 'Selected TEST', '#2878b5'),
+                                  (data['reference'], 'Top-1 TRAIN mean', '#e38a1d')]:
+        x, y = broken_line(data['axis'], values)
+        axis.plot(x, y, lw=1., alpha=.9, color=color, label=label)
+    axis.set(xlabel='Raman shift (cm$^{-1}$)',
+             ylabel='L2-normalized intensity' if data['normalization'] == 'L2' else 'Intensity',
+             title='Selected TEST vs top-1 class TRAIN mean')
+    axis.legend(fontsize=8)
+    figure.tight_layout()
+    return figure
+
+
+def _svm_prediction_overlay(result, row):
+    if row is None:
+        st.caption('예측 결과표 왼쪽의 행 선택 칸을 클릭하면 TEST와 Top-1 클래스의 학습 평균을 겹쳐 보여줍니다.')
+        return
+    normalization = st.radio('비교 그래프 정규화', ['L2', 'Original'], horizontal=True,
+        format_func=lambda value: 'L2 · 모양 비교' if value == 'L2' else '원래 세기', key='svm_overlay_norm')
+    try:
+        data = svm_overlay_data(result, row, normalization)
+    except ValueError as exc:
+        st.info(str(exc))
+        return
+    st.caption(f"선택 TEST: {data['sample_id']} · True: {data['true_label'] or '(미지정)'} · "
+               f"Top-1: {data['top_class']} · score: {data['top_score']:.4f}")
+    st.caption(f"비교 곡선: 실제 학습에 사용된 Top-1 클래스 TRAIN {data['count']:,}개의 평균. "
+               'L2 표시는 각 TRAIN을 L2 정규화한 뒤 평균해 다시 정규화합니다. '
+               'SVM의 판정은 학습한 결정 경계에 기반하며, 이 평균은 시각적 확인용입니다.')
+    if data['zero']:
+        st.warning('선택한 TEST는 0 spectrum입니다. 이 예측을 신뢰하지 마세요.')
+    figure = svm_overlay_figure(data)
+    st.pyplot(figure, dpi=300); plt.close(figure)
+
+
 def classifier_results(tool, result):
     scores = result['scores']
     st.markdown('**예측 결과**')
@@ -153,7 +260,13 @@ def classifier_results(tool, result):
     table, matrix = st.columns([1.8, 1])
     with table:
         frame = prediction_table(result)
-        st.dataframe(frame, hide_index=True, width='stretch', height=min(310, 38+35*len(frame)))
+        if tool == 'svm':
+            event = st.dataframe(frame, hide_index=True, width='stretch', height=min(310, 38+35*len(frame)),
+                on_select='rerun', selection_mode='single-row',
+                key=f'svm_predictions_{result.get("prediction_view_id", id(result))}')
+            selected_row = prediction_row(event, len(frame))
+        else:
+            st.dataframe(frame, hide_index=True, width='stretch', height=min(310, 38+35*len(frame)))
         st.download_button('예측 결과 ZIP 다운로드', data=lambda: _classifier_zip(result),
             file_name=f'RSLab_{tool}_results.zip', mime='application/zip',
             key=f'{tool}_download', on_click='ignore')
@@ -172,6 +285,8 @@ def classifier_results(tool, result):
             fig.tight_layout()
             st.pyplot(fig)
             plt.close(fig)
+    if tool == 'svm':
+        _svm_prediction_overlay(result, selected_row)
     if scores['notes']:
         with st.expander('평가 해석'):
             for note in scores['notes']:
@@ -213,6 +328,8 @@ def _model_bytes(bundle):
 def classifier(tool):
     title = 'SVM' if tool == 'svm' else 'k-NN'
     st.caption(f'{title} · 동일 전처리 조건·파수축의 TRAIN/TEST를 사용하세요.')
+    if tool == 'svm':
+        st.caption(f'SVM 예측 비교 패치 · {SVM_VIEW_PATCH}')
     pool = st.session_state.get('ml_pool')
     pooled = _data_mode(tool, pool)
     if pooled and not _pool_ready(pool):
@@ -241,6 +358,9 @@ def classifier(tool):
             with st.spinner(f'{title} 학습 중…'):
                 trainer = svm_core.train_model if tool == 'svm' else analysis.train_knn
                 bundle = trainer(train_packet['data'], train_labels['labels'], train_labels['groups'], config)
+            if tool == 'svm':
+                bundle['comparison_templates'] = svm_class_templates(train_packet['data'], train_labels['labels'],
+                    bundle['model'].classes_, bundle['metadata']['selected_training_ids'])
             bundle['content_hashes'] = train_packet['hashes']
             bundle['metadata'].update(input_signature=train_packet['signature'], web_app_version=__version__,
                 training_labels=dict(zip(train_packet['data'].sample_ids, train_labels['labels'])),
@@ -259,6 +379,10 @@ def classifier(tool):
             with st.spinner('TEST 예측 중…'):
                 result = analysis.predict(bundle, test_packet['data'], test_labels['labels'],
                                           test_labels['groups'], test_packet['hashes'])
+            if tool == 'svm' and 'comparison_templates' in bundle:
+                result['comparison_templates'] = bundle['comparison_templates']
+            if tool == 'svm':
+                result['prediction_view_id'] = uuid.uuid4().hex
             st.session_state[tool + '_result'] = result
         except Exception as exc:
             clear_results(st.session_state, tool)

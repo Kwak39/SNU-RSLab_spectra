@@ -1,12 +1,15 @@
 {
   "release": "GATE-2.7.1",
-  "built_at_utc": "2026-10-23T08:36:10+00:00",
+  "built_at_utc": "2026-10-26T02:28:59+00:00",
   "sha256": {
     "preprocess_core.py": "44dd50ae8c504d32a8e551489f6c26edd5fa8ae18e5d83e8460cd2c5ea03b07d",
     "preprocess_ui.py": "cd60a3dcf7c8382c060ad1ffa3815a9986a5a755e617ada445ffd68229feb9c8",
     "workflow.py": "dd1dcab53922428125f52a089e6727b49ff3a4d48b7c66c76c853e8b95af90c6",
-    "ml_ui.py": "1752fb81ba672449604ed565ea2a91cff61004dc40b4a57dc98b3f261c807629",
+    "ml_ui.py": "766c494a13e889be3a04a3fa95e27ee9feb87060f04aaca73e0ba578bbe52da6",
     "blank_gate_core.py": "dd3a81453e63ce5d07c4cedf3a565cb016ede4fcbd974e880ba455e84f58c3e7",
     "blank_gate_ui.py": "b77699533fdcd6dd0605b3762b69c9515a4f10a5bc3da1a5861b8fcab97a4606"
+  },
+  "features": {
+    "svm_prediction_overlay": "SVM-VIEW-2.7.2"
   }
 }
