@@ -5,7 +5,7 @@ import inspect
 
 import streamlit as st
 
-from rslab_web import ml_ui, preprocess_ui, pipeline_status
+from rslab_web import ml_ui, preprocess_ui, pipeline_status, text_input_ui
 from rslab_web.workflow import clear_ml
 from rslab_web.ui_helpers import HELP_CSS, section_header
 
@@ -19,6 +19,7 @@ def main():
     if tuple(int(x) for x in st.__version__.split('.')[:2]) < (1, 52):
         st.error('Streamlit 1.52 이상이 필요합니다. Update_RSLab.bat을 실행한 뒤 서버를 다시 시작하세요.')
         st.stop()
+    text_input_ui.install()
     st.markdown('''<style>
         .block-container {max-width:1600px; padding-bottom:1rem;}
         [data-testid="stVerticalBlock"] {gap:0.65rem;}
