@@ -19,7 +19,7 @@ import streamlit as st
 from . import preprocess_core as core
 from . import workflow
 from . import blank_gate_core as gate, blank_gate_ui, ml_ui
-from . import ui_helpers, pipeline_status, row_selection, text_input_ui
+from . import ui_helpers, pipeline_status, row_selection, text_input_ui, report_capture, analysis_report
 from .ui_helpers import APP_VERSION, cached_png, section_header, help_button
 from .common import file_pairs
 from .workflow import UploadStore, clear_ml, clear_results, make_pool
@@ -701,7 +701,8 @@ def deployment_status():
     rows = []
     package = sys.modules[__package__]
     for module in (core, workflow, gate, blank_gate_ui, ml_ui, ml_ui.split_ui, ml_ui.svm_review,
-                   ui_helpers, pipeline_status, row_selection, text_input_ui, package):
+                   ui_helpers, pipeline_status, row_selection, text_input_ui,
+                   report_capture, analysis_report, package):
         path = Path(module.__file__).resolve()
         rows.append(_file_status(path, getattr(module, 'INPUT_PATCH', ''),
                                  getattr(module, 'LOADED_SOURCE_SHA256', ''), expected))

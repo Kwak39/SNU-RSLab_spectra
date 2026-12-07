@@ -1,20 +1,22 @@
 {
   "release": "GATE-2.7.1",
-  "built_at_utc": "2026-12-07T07:32:35+00:00",
+  "built_at_utc": "2026-12-07T07:53:23+00:00",
   "sha256": {
     "preprocess_core.py": "a2b1e647f3fa8e99529d1b108dc7097eb9e84efc1c4a5319b7941f92414c2cf9",
-    "preprocess_ui.py": "bafcaea0b714a58a00bcfa2e8211d10bc91f1427c87c665fcf2ca7c10b9abac1",
+    "preprocess_ui.py": "665f81a6fa574308f6bad19dc949f070a8a3e5a5da7af2643db654674e0de175",
     "workflow.py": "dd1dcab53922428125f52a089e6727b49ff3a4d48b7c66c76c853e8b95af90c6",
-    "ml_ui.py": "f6e5162d7c07c7b5cfa47f1c41522c11dd0bdde33b128ecfe3259ddd813d4979",
+    "ml_ui.py": "5035c3f30626f27e01a2326335a2578883a3483396baa023dceda301c11a9b91",
     "blank_gate_core.py": "fb985ec374e2bd7dfb53b7af8c4a0509afd62995d5e86874ecd13faa059de094",
     "blank_gate_ui.py": "0aed81ce72167477f1c646103d8c33e29c5683ef7e6a3602e826c4503264da43",
     "split_ui.py": "babd88f5720c7b532067b1319f0dace8877e6bf9c8cd6d101e579b9a2a4a850e",
-    "ui_helpers.py": "d541a444fba3502b95a374d52e42b24265b12b4a10708115bd4aebf0f60d642a",
-    "__init__.py": "9d4078539e6ef694f00e7af2729446ecf8fc1006a197e0ad236fc6c21c3b6cb9",
+    "ui_helpers.py": "d8770759025dbb01d707e56054911ba541a211009c2c932c3b1ce8c3428d7ebd",
+    "__init__.py": "9ca5a55af4b214ae6ff8bf5e2f8ef5dd0e97fa59cc1c99843ad7bf3602793a8f",
     "svm_review.py": "018a5723e1f4942e64d03b32dc67d834de66f6a2185a661536880dbeaca66a42",
     "pipeline_status.py": "7b972a150703a85566a7e68db08f4a949d509c99bfb2e117919d40cb175389f4",
     "row_selection.py": "60ee96cea0b770141f9d021729ca2090219b26a391a3dc304cd02ae50b3ed0c5",
-    "text_input_ui.py": "d77f39b0fa33235062fe3c43a3b5904162d8816ae9cbb6ab47df590f5abd3ee6"
+    "text_input_ui.py": "d77f39b0fa33235062fe3c43a3b5904162d8816ae9cbb6ab47df590f5abd3ee6",
+    "analysis_report.py": "702acb66fcf2b31a5527c4a9be957925ebea3cff47a7b5fae8c2defa2e1c1381",
+    "report_capture.py": "50fc2d862c17d8b7d6c1b58b6253711834fa12b6da0deca87a74c8f5140557c9"
   },
   "features": {
     "svm_prediction_overlay": "SVM-VIEW-2.7.2",
@@ -24,9 +26,10 @@
     "pipeline_status": "2.8.3",
     "filename_selection": "2.8.3",
     "bulk_label_editor": "2.8.4",
-    "text_input_ui": "2.8.4"
+    "text_input_ui": "2.8.4",
+    "analysis_markdown_report": "2.8.5"
   },
-  "app_version": "2.8.4",
+  "app_version": "2.8.5",
   "assets": {
     "row_selection_frontend/index.html": "29f9c3de86c4eb466ac79a230d073141de25c3a4a2a721b3bb492e45e365acb2",
     "row_selection_frontend/selection.js": "536f3f40a6d0b049081f7071cb7a576ce3cbb3acd66c0849f7cbed807d04d7cb"

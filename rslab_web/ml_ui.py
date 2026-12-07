@@ -20,7 +20,7 @@ from .common import (broken_line, content_hashes, csv_bytes, file_pairs, json_by
                      load_files, signature, zip_bytes)
 from .workflow import clear_results, nnls_from_subset
 from .ui_helpers import section_header, cached_png
-from . import svm_review
+from . import svm_review, report_capture, analysis_report
 
 
 INPUT_PATCH = 'GATE-2.7.1'
@@ -380,6 +380,34 @@ def _svm_review_panel(result):
         st.download_button('원래 예측 결과 ZIP', data=lambda: _classifier_zip(result),
             file_name='RSLab_SVM_original_results.zip', key='svm_original_download', on_click='ignore')
         for note in result['scores']['notes']: st.caption(note)
+    return config, rows
+
+
+def _analysis_report_download(tool, result, review_config=None, review_rows=None):
+    """Immutable Markdown bytes, cached only for this result and review state."""
+    context = st.session_state.get(tool + '_pipeline_context')
+    token = hashlib.sha256(json_bytes(dict(version=__version__, context=context,
+        review_config=review_config, revision=result.get('review_revision', 0),
+        decisions=sorted(result.get('review_decisions', {}).items())))).hexdigest()
+    cached = result.get('_analysis_report_cache')
+    if cached is None or cached[0] != token:
+        payload = analysis_report.build_markdown(tool, result,
+            review_config=review_config, review_rows=review_rows,
+            current_context=context, app_version=__version__)
+        if isinstance(payload, str): payload = payload.encode('utf-8')
+        result['_analysis_report_cache'] = (token, payload)
+    else:
+        payload = cached[1]
+    with st.tabs(['AI 분석 기록 (.md)'])[0]:
+        section_header('분석 과정·결과 기록',
+            '이 TEST 실행에 실제 사용한 입력·전처리·Blank-gate·모델 파라미터와 결과를 Markdown 한 파일로 저장합니다. '
+            'SVM 보류는 다운로드 화면에 적용된 기준과 수동 판단을 반영하며 모든 페이지를 포함합니다. '
+            '이력을 알 수 없는 항목은 미확인으로 표시합니다. 원본 intensity 배열은 포함하지 않습니다.',
+            key=tool + '_analysis_report_help')
+        run_id = str(result.get('report_snapshot', {}).get('run_id') or result.get('prediction_view_id', 'legacy'))[:12]
+        st.download_button('분석 과정·결과 Markdown 다운로드', data=payload,
+            file_name=f'RSLab_{tool.upper()}_analysis_{run_id}.md', mime='text/markdown; charset=utf-8',
+            key=tool + '_analysis_report_download', on_click='ignore')
 
 
 def classifier_results(tool, result):
@@ -396,7 +424,8 @@ def classifier_results(tool, result):
     else:
         st.caption(f'TEST {scores["test_count"]:,} · 정답 Label 없음: 예측만 표시')
     if tool == 'svm':
-        _svm_review_panel(result)
+        config, rows = _svm_review_panel(result)
+        _analysis_report_download(tool, result, config, rows)
         return
     table, matrix = st.columns([1.8, 1])
     with table:
@@ -425,6 +454,7 @@ def classifier_results(tool, result):
         with st.expander('평가 해석'):
             for note in scores['notes']:
                 st.caption(note)
+    _analysis_report_download(tool, result)
 
 
 def _data_mode(tool, pool):
@@ -537,6 +567,11 @@ def classifier(tool):
                 training_groups=dict(zip(train_packet['data'].sample_ids, train_labels['groups'])))
             if 'provenance' in train_packet:
                 bundle['metadata']['spectral_preprocessing'] = train_packet['provenance']
+            bundle['report_training_snapshot'] = report_capture.packet_summary(train_packet,
+                train_labels, bundle['metadata'].get('selected_training_ids'))
+            execution = report_capture.model_execution(bundle) or {}
+            if tool == 'svm': execution['sampling_seed'] = svm_core.SEED
+            bundle['report_execution_parameters'] = execution
             st.session_state[tool + '_bundle'] = bundle
             clear_results(st.session_state, tool)
             st.success(f'{title} 학습 완료')
@@ -553,6 +588,8 @@ def classifier(tool):
                 result['comparison_templates'] = bundle['comparison_templates']
             result['prediction_view_id'] = uuid.uuid4().hex
             result['pipeline_snapshot'] = dict(context, model_created=bundle['metadata'].get('created'))
+            result['report_snapshot'] = report_capture.capture_classifier(tool, bundle,
+                test_packet, test_labels, context)
             st.session_state[tool + '_result'] = result
         except Exception as exc:
             clear_results(st.session_state, tool)
@@ -581,7 +618,7 @@ def _labeled_refs(packet, labels):
         return None
     spectra = [replace(s, name=label, source=f'{label} | {s.source}') if label else s
                for s, label in zip(packet['data'], labels)]
-    return dict(packet, data=spectra)
+    return dict(packet, data=spectra, original_sources=[s.source for s in packet['data']])
 
 
 def _nnls_zip(result, index):
@@ -676,6 +713,7 @@ def nnls():
                 result = analysis.fit_nnls(refs['data'], tests['data'], float(alpha), policy, selected, strict)
             result['prediction_view_id'] = uuid.uuid4().hex
             result['pipeline_snapshot'] = dict(context)
+            result['report_snapshot'] = report_capture.capture_nnls(refs, tests, context)
             st.session_state.nnls_result = result
         except Exception as exc:
             clear_results(st.session_state, 'nnls')
@@ -705,3 +743,4 @@ def nnls():
             st.dataframe(pd.DataFrame(result['similar_pairs'], columns=['Reference A', 'Reference B', 'Cosine']), hide_index=True)
     st.download_button('NNLS 결과 ZIP 다운로드', data=lambda: _nnls_zip(result, index),
         file_name='RSLab_NNLS_results.zip', mime='application/zip', key='nnls_download', on_click='ignore')
+    _analysis_report_download('nnls', result)
