@@ -140,7 +140,10 @@
     try {
       const source=root.parent.document.getElementById('rslab-font-style');
       if (source && !document.getElementById('rslab-font-style')) {
-        document.head.appendChild(source.cloneNode(true));
+        const fontStyle=source.cloneNode(true);
+        fontStyle.textContent=source.textContent.replace(/url\("([^"\n]+)"\)/g,
+          (_,url) => 'url("'+new URL(url,root.parent.document.baseURI).href+'")');
+        document.head.appendChild(fontStyle);
       }
     } catch (error) { /* Host policies may isolate the component document. */ }
     const theme=data.theme || {};

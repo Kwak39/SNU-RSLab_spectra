@@ -27,7 +27,7 @@ from scipy.signal import savgol_filter
 
 INPUT_PATCH = 'GATE-2.7.1'
 LOADED_SOURCE_SHA256 = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
-VERSION = '2.7.1 labelled reference catalog'
+VERSION = '2.8.9 optimized preprocessing'
 
 @dataclass(frozen=True)
 class InputSettings:
@@ -409,7 +409,7 @@ def _asls_penalty(m, lam):
     return lam*(d.T@d)
 
 def asls(y, lam=1e6, p=0.001, niter=10):
-    """AsLS.m translation; sparse solve replaces Cholesky. Return baseline, residual."""
+    """Same AsLS objective/weights/iterations, solved as a pentadiagonal system."""
     y = np.asarray(y, dtype=float)
     if y.ndim != 1 or len(y)<3 or not np.isfinite(y).all():
         raise ValueError('AsLS requires finite 1D data with >=3 points.')
@@ -420,12 +420,18 @@ def asls(y, lam=1e6, p=0.001, niter=10):
     if np.all(y==y[0]):
         return y.copy(), np.zeros_like(y)
     m = len(y)
-    penalty = _asls_penalty(m, float(lam))
+    penalty = _baseline_bands(m, float(lam))
     w = np.ones(m)
     for _ in range(niter):
-        with warnings.catch_warnings():
-            warnings.simplefilter('error', MatrixRankWarning)
-            baseline = spsolve(sparse.diags(w, format='csc')+penalty, w*y)
+        lhs = penalty.copy()
+        lhs[0] += w
+        try:
+            baseline = solveh_banded(lhs, w*y, lower=True, overwrite_ab=True, check_finite=False)
+        except np.linalg.LinAlgError:
+            # Preserve the old solver's behavior for an ill-conditioned system.
+            with warnings.catch_warnings():
+                warnings.simplefilter('error', MatrixRankWarning)
+                baseline = spsolve(sparse.diags(w, format='csc')+_asls_penalty(m, float(lam)), w*y)
         if not np.isfinite(baseline).all():
             raise ValueError('Non-finite AsLS baseline.')
         w = p*(y>baseline)+(1-p)*(y<baseline)
@@ -692,6 +698,7 @@ class SpectraSession:
             raise ValueError('입력 및 Baseline ON/OFF를 먼저 적용하세요.')
         self.smoothing_result = None; self.blape_result = None; self.final_result = None
         arrays = []
+        total = sum(len(rows) for rows in self.asls_result['arrays']); done = 0; last = 0
         for fi, rows in enumerate(self.asls_result['arrays']):
             output = np.empty_like(rows)
             for pi, row in enumerate(rows):
@@ -700,6 +707,9 @@ class SpectraSession:
                     output[pi] = smooth_spectrum(row, cfg)
                 except ValueError as exc:
                     raise ValueError(f'{self.items[fi]["path"].name}, spectrum {pi+1}: {exc}') from exc
+                done += 1; now = time.monotonic()
+                if now-last >= .15 or done == total:
+                    emit('progress', (100*done/total, f'Smoothing {done}/{total}')); last = now
             arrays.append(output)
         self.smoothing_result = dict(params=replace(cfg), arrays=arrays,
             targets=[v['axis'][v['export_order']] for v in self.items],

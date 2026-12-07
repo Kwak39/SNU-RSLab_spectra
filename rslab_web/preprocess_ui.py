@@ -8,6 +8,8 @@ import json
 import subprocess
 import io
 import inspect
+import logging
+import time
 import sys
 import tempfile
 import zipfile
@@ -26,6 +28,13 @@ from .workflow import UploadStore, clear_ml, clear_results, make_pool
 
 INPUT_PATCH = 'GATE-2.7.1'
 UI_PATCH = APP_VERSION
+LOGGER = logging.getLogger(__name__)
+LOGGER.setLevel(logging.INFO)
+if not LOGGER.handlers:
+    handler = logging.StreamHandler()
+    handler.setFormatter(logging.Formatter('%(asctime)s %(levelname)s %(name)s: %(message)s'))
+    LOGGER.addHandler(handler)
+    LOGGER.propagate = False
 LOADED_SOURCE_SHA256 = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
 
 
@@ -63,6 +72,7 @@ def reset_session(remove_files=False):
     st.session_state.session = None
     st.session_state.processed = False
     st.session_state.messages = []
+    st.session_state.pop('pre_last_timings', None)
     st.session_state.pre_point_generation = st.session_state.get('pre_point_generation', 0) + 1
     for key in ('export_zip', 'export_choice', 'pre_load_token', 'pre_pipeline_images'):
         st.session_state.pop(key, None)
@@ -544,6 +554,9 @@ def _run(settings):
     if not store.entries:
         st.warning('파일 선택 후 목록에 추가하세요.')
         return
+    started = time.perf_counter()
+    phase = '설정 확인'
+    progress = st.progress(0, text='전처리 준비 중…')
     try:
         baseline = core.AsLSSettings(lam=float(settings['lam']), p=float(settings['p']),
             niter=settings['niter'], method=settings['method'], tol=float(settings['tol']),
@@ -561,14 +574,32 @@ def _run(settings):
                   and st.session_state.session is not None and bool(st.session_state.session.items))
         session = st.session_state.session if reused else core.SpectraSession()
         logs = []
+        stage_timings = {}
+        ranges = {'파일 읽기':(0,10), 'Baseline':(10,70), 'Smoothing':(70,75), 'BLaPE':(75,95), 'Final':(95,99)}
         def emit(kind, value):
-            if kind == 'log':
-                logs.append(str(value))
+            if kind == 'log': logs.append(str(value))
+            elif kind == 'progress':
+                percent, message = value
+                lo, hi = ranges.get(phase, (0,99))
+                progress.progress(min(99, int(lo+(hi-lo)*max(0,min(100,float(percent)))/100)),
+                    text=f'{message} · {time.perf_counter()-started:.1f}초 경과')
+        def step(label, operation):
+            nonlocal phase
+            phase = label
+            LOGGER.info('Preprocessing stage started: %s', label)
+            progress.progress(ranges[label][0], text=f'{label} 처리 중…')
+            tick = time.perf_counter()
+            value = operation()
+            elapsed = time.perf_counter()-tick
+            stage_timings[label] = elapsed
+            logs.append(f'{label}: {elapsed:.3f}초')
+            LOGGER.info('Preprocessing stage completed: %s %.3fs', label, elapsed)
+            return value
         with st.spinner(f'{settings["method"]} / Smoothing / BLaPE 처리 중…'):
             if not reused:
-                session.load(store.paths, input_settings, emit=emit)
+                step('파일 읽기', lambda: session.load(store.paths, input_settings, emit=emit))
             if session.asls_result is None or session.asls_result['params'] != baseline:
-                session.run_asls(baseline, emit=emit)
+                step('Baseline', lambda: session.run_asls(baseline, emit=emit))
             else:
                 logs.append(f'{baseline.method}: 동일 조건의 결과 재사용')
             # This application no longer offers a pre-BLaPE crop.
@@ -576,7 +607,7 @@ def _run(settings):
             if settings['sg_enabled']:
                 if (session.smoothing_result is None or session.smoothing_result['params'] != sg
                         or session.smoothing_result['asls_computed_at'] != session.asls_result['computed_at']):
-                    session.run_smoothing(sg, emit=emit)
+                    step('Smoothing', lambda: session.run_smoothing(sg, emit=emit))
                 else:
                     logs.append('Smoothing: 동일 조건의 결과 재사용')
             elif session.smoothing_result is not None:
@@ -585,7 +616,7 @@ def _run(settings):
             if settings['enabled']:
                 if (session.blape_result is None or session.blape_result['params'] != blape
                         or session.blape_result['input_stage'] != ('Smoothing' if settings['blape_use_sg'] else 'AsLS')):
-                    session.run_blape(blape, emit=emit, use_range=False)
+                    step('BLaPE', lambda: session.run_blape(blape, emit=emit, use_range=False))
                 else:
                     logs.append('BLaPE: 동일 조건의 결과 재사용')
             else:
@@ -593,18 +624,25 @@ def _run(settings):
             session.final_result = None
             if settings['use_final']:
                 try:
-                    session.run_final(core.FinalRangeSettings(settings['lower'], settings['upper']), emit=emit)
+                    step('Final', lambda: session.run_final(core.FinalRangeSettings(settings['lower'], settings['upper']), emit=emit))
                 except ValueError as exc:
                     logs.append(f'Final 미완료: {exc}')
                     st.warning(f'이전 단계 완료. Final 범위를 확인하세요: {exc}')
         st.session_state.session = session
         st.session_state.processed = True
         st.session_state.pre_load_token = load_token
+        total_seconds = time.perf_counter()-started
+        logs.append(f'전체 전처리: {total_seconds:.3f}초 (그래프 생성 시간 제외)')
         st.session_state.messages = logs
-        st.success('전처리 완료')
+        st.session_state.pre_last_timings = dict(stages=stage_timings, total_seconds=total_seconds)
+        progress.progress(100, text=f'전처리 완료 · {total_seconds:.1f}초 · 결과 그래프를 준비합니다.')
+        LOGGER.info('Preprocessing completed: %.3fs', total_seconds)
+        st.success(f'전처리 완료 · {total_seconds:.1f}초')
     except Exception as exc:
+        LOGGER.exception('Preprocessing failed at %s after %.3fs', phase, time.perf_counter()-started)
         reset_session()
-        st.error(str(exc))
+        progress.progress(0, text=f'{phase} 단계에서 중단되었습니다.')
+        st.error(f'{phase}: {exc}')
 
 
 def _exports(session, stages):

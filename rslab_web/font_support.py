@@ -4,7 +4,6 @@ Only the CAB data in the pinned installer is read; no executable is launched.
 The original distribution and its EULA are retained in fonts/.
 """
 from __future__ import annotations
-import base64
 import ctypes
 import ctypes.util
 from functools import lru_cache
@@ -110,13 +109,23 @@ def apply_figure(figure):
 
 
 @lru_cache(maxsize=1)
+def _web_font_base():
+    # Register a static asset directory with Streamlit's existing component server.
+    # No iframe or executable is launched. This performs no external request.
+    from streamlit.components.v1 import declare_component
+    fingerprint = hashlib.sha256(repr(sorted(LOADED_ASSET_SHA256.items())).encode()).hexdigest()[:12]
+    component = declare_component('rslab_fonts_'+fingerprint, path=str(FONT_DIR))
+    return './component/'+component.name+'/'
+
+
+@lru_cache(maxsize=1)
 def web_css():
-    """Embed OFL Korean webfonts locally. English uses the browser's Arial."""
+    """Small stylesheet; browser requests/caches fonts as ordinary app assets."""
+    base = _web_font_base()
     faces = []
     for weight, name in [(400, 'Freesentation-4Regular.woff'), (700, 'Freesentation-7Bold.woff')]:
-        encoded = base64.b64encode((FONT_DIR/name).read_bytes()).decode('ascii')
-        faces.append("@font-face{font-family:RSLabFreesentation;font-style:normal;font-weight:"+str(weight)+
-            ";font-display:swap;src:url(data:font/woff;base64,"+encoded+") format('woff');}")
+        faces.append('@font-face{font-family:RSLabFreesentation;font-style:normal;font-weight:'+str(weight)+
+            ';font-display:swap;src:url("'+base+name+'") format("woff");}')
     return ''.join(faces)+'''
 :root, .stApp {--font:Arial, RSLabFreesentation, sans-serif;
   --st-font:Arial, RSLabFreesentation, sans-serif;}
