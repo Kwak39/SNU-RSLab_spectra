@@ -198,7 +198,7 @@ def render(tool, pool):
         + 'TEST 정답 물질명은 평가할 때만 필요하므로 비워 두어도 됩니다.\n\n'
           '- **적용 범위**: 선택한 행은 현재 페이지에서 고른 행입니다. 검색 결과 전체는 다른 페이지를 포함한 모든 검색 결과에 적용합니다.\n'
           '- **물질명 (Label)**: 적용 대상 전체에 같은 물질명을 지정합니다. 빈칸이면 기존 값을 유지합니다. 서로 다른 물질명은 위 표에 직접 입력하고 한 번에 적용하세요.\n'
-          '- **배정 버튼**: 물질명과 배정을 함께 저장합니다. 배정 해제는 기존 물질명을 유지하고 배정만 지웁니다.',
+          '- **배정 버튼**: 물질명과 배정을 함께 저장합니다. 배정 해제와 제외는 기존 Label을 유지합니다. 제외는 현재 모델의 학습/예측 대상에서 빼며 원본 데이터는 삭제하지 않습니다.',
         key=f'{tool}_assignment_help')
     a, b = st.columns([1, 2])
     scope = a.radio('적용 범위', ['선택한 행', '검색 결과 전체'], horizontal=True,
@@ -214,14 +214,17 @@ def render(tool, pool):
                       if not label.strip() and tool != 'nnls' else 0)
     if missing_labels:
         st.info(f'TRAIN으로 먼저 배정할 수 있습니다. 학습 전 물질명을 입력하세요 · Label 미지정 {missing_labels:,}개.')
-    a, b, c = st.columns(3)
+    a, b, c, d = st.columns(4)
     for column, name, destination in [(a, 'REFERENCE로 배정' if tool == 'nnls' else 'TRAIN으로 배정', 'TRAIN'),
-                                      (b, 'TEST로 배정', 'TEST'), (c, '배정 해제', '미지정')]:
+                                      (b, 'TEST로 배정', 'TEST'), (c, '배정 해제', '미지정'),
+                                      (d, '선택 항목 제외', '제외')]:
         if column.button(name, key=f'{tool}_assign_{destination}',
                 disabled=not indices, width='stretch'):
             try:
-                count = apply_selection(pool, state, indices, destination, '' if destination == '미지정' else label)
+                excluded_training = destination == '제외' and any(state['roles'][i] == 'TRAIN' for i in indices)
+                count = apply_selection(pool, state, indices, destination, '' if destination in ('미지정','제외') else label)
                 clear_results(st.session_state, tool)
+                if excluded_training: st.session_state.pop(f'{tool}_bundle',None)
                 st.session_state[f'{tool}_clear_assign_label'] = True
                 st.session_state[f'{tool}_assign_notice'] = f'{count:,} spectra → {train_name if destination == "TRAIN" else destination}'
                 st.rerun()

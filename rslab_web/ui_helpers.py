@@ -9,7 +9,7 @@ import matplotlib.pyplot as plt
 import streamlit as st
 from . import font_support
 
-APP_VERSION = '2.8.11'
+APP_VERSION = '2.8.12'
 LOADED_SOURCE_SHA256 = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
 
 

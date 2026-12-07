@@ -243,7 +243,8 @@ def svm_overlay_data(result, row, normalization='L2'):
 def _plot_name_defaults(result, tool):
     if tool == 'nnls':
         tests = [f'{str(t.source).replace(chr(92), "/").rsplit("/", 1)[-1]} · {t.name}' for t in result['tests']]
-        return dict(references=list(map(str, result['names'])), tests=tests)
+        names = result.get('reference_plot_defaults', list(map(str, result['names'])))
+        return dict(references=list(names), tests=tests)
     data = result['data']
     tests = [str(label) if str(label).strip() else
         f'{str(source).replace(chr(92), "/").rsplit("/", 1)[-1]} · {name}'
@@ -254,6 +255,11 @@ def _plot_name_defaults(result, tool):
 def _plot_name_editor(result, tool):
     defaults = _plot_name_defaults(result, tool)
     aliases = result.setdefault('plot_display_names', {k: list(v) for k, v in defaults.items()})
+    if tool == 'nnls':
+        # Upgrade untouched defaults in existing results; preserve plot-only edits.
+        for i, original in enumerate(result['names']):
+            if i < len(aliases['references']) and aliases['references'][i] == str(original):
+                aliases['references'][i] = defaults['references'][i]
     view_id = result.setdefault('prediction_view_id', uuid.uuid4().hex)
     with st.expander('그림에 표시할 이름 편집'):
         st.caption('표시 이름만 수정합니다. 파일명·학습 Label·정답·계수·예측은 유지됩니다. 여러 이름을 고친 뒤 한 번에 적용하세요. 페이지를 바꾸기 전 적용하세요.')
@@ -721,7 +727,20 @@ def _labeled_refs(packet, labels):
         return None
     spectra = [replace(s, name=label, source=f'{label} | {s.source}') if label else s
                for s, label in zip(packet['data'], labels)]
-    return dict(packet, data=spectra, original_sources=[s.source for s in packet['data']])
+    return dict(packet, data=spectra, original_sources=[s.source for s in packet['data']],
+        reference_labels_by_source={s.source: str(label).strip() for s,label in zip(spectra,labels) if str(label).strip()})
+
+
+def _reference_plot_defaults(result, reference_packet=None):
+    """Attach figure names without changing fitted IDs, templates, or coefficients."""
+    if 'reference_plot_defaults' not in result:
+        labels = (reference_packet or {}).get('reference_labels_by_source', {})
+        templates = result.get('refs', [])
+        if len(templates) == len(result['names']):
+            result['reference_plot_defaults'] = [labels.get(s.source) or s.name for s in templates]
+        else:
+            result['reference_plot_defaults'] = list(map(str,result['names']))
+    return result['reference_plot_defaults']
 
 
 def _nnls_zip(result, index, display_config=None, plot_png=None, reconstruction_png=None, plot_names=None):
@@ -814,6 +833,7 @@ def nnls():
         try:
             with st.spinner('Reference fitting 중…'):
                 result = analysis.fit_nnls(refs['data'], tests['data'], float(alpha), policy, selected, strict)
+            _reference_plot_defaults(result,refs)
             result['prediction_view_id'] = uuid.uuid4().hex
             result['pipeline_snapshot'] = dict(context)
             result['report_snapshot'] = report_capture.capture_nnls(refs, tests, context)
@@ -824,6 +844,7 @@ def nnls():
     result = st.session_state.get('nnls_result')
     if result is None:
         return
+    _reference_plot_defaults(result,refs)
     section_header('성분 기여도 · 선형 조합',
         '막대는 정규화된 NNLS 계수의 상대 기여율입니다. 농도나 함량이 아닙니다. '
         '가로축은 이번 fitting에 사용한 모든 reference의 원래 순서로 고정하며, TEST를 바꿔도 순서와 색이 유지됩니다.\n\n'

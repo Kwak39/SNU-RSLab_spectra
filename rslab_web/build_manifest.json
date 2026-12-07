@@ -1,21 +1,21 @@
 {
   "release": "GATE-2.7.1",
-  "built_at_utc": "2026-12-07T12:09:36+00:00",
+  "built_at_utc": "2026-12-07T12:29:44+00:00",
   "sha256": {
     "preprocess_core.py": "66bd3f9cab0a5896e24e38773d3739189a3bb07b79204727d0f569ce0f7e4ade",
     "preprocess_ui.py": "6c50d40533f85a78ed71896e93481e3913c854686f0d0fa1dc3c650c602655d3",
     "workflow.py": "811104bdc85c2f9f6f496bedbf59bbfe92b58ee00f6c88bfea0fd428f04f44b9",
-    "ml_ui.py": "bc8888fdd7af74daac6ce60fb5fbdaed69e352ac2d8f937fd5132cd19dbf2ccf",
+    "ml_ui.py": "dc324667fb7d5b023b0eee6ba818250a788e1c5c8ede0df1a20ee352be60bb85",
     "blank_gate_core.py": "fb985ec374e2bd7dfb53b7af8c4a0509afd62995d5e86874ecd13faa059de094",
     "blank_gate_ui.py": "0aed81ce72167477f1c646103d8c33e29c5683ef7e6a3602e826c4503264da43",
-    "split_ui.py": "1d4ed33fcb54505ca7c55954c98d62aab6afaee95f68b9148bd0e859c83ad540",
-    "ui_helpers.py": "04ecccfd407f121c5cf5b79a8852174053cd3a1cb68886c4a4d5c4a6f301bf13",
-    "__init__.py": "f1900ef2a87fff20b81c50ecdde22e9af390067090ab7f191ea44504696dcd15",
+    "split_ui.py": "10b25ac2eb4f1889d26e46eaf2066066160e6cc08d13c8837a627e63cdbe9114",
+    "ui_helpers.py": "1f8e4b39eb58a9c41b183fb356685305e9bc053572a563e86ceeca9b713fd97c",
+    "__init__.py": "f79da540e528e5a14115dce8f751b3d6b991826bdad4c5b3902ebfcd22737922",
     "svm_review.py": "2e3f4568ea60669da3a35b255f92adacfb22a1fb35c15a768cd5a25097836869",
     "pipeline_status.py": "a9579f33a424e064cef08752c162464724cc88fafbb2c026e28228e2551edc98",
     "row_selection.py": "c176a1c2570238aeb96d0bad6946744da45edea034f7b54a33f9a201cdf4c597",
     "text_input_ui.py": "e8ee01d46a2a7309eb3d5f5b92fa652a1eed2d04865c05634f7344edb7fe5e54",
-    "analysis_report.py": "b15ee6dc7191531964dba311b59bf56432f810183b72318c685e4eac9649fb37",
+    "analysis_report.py": "1b5c9e56015d63ab924b831306617253eccd4d620be09ef1a823874c6a661289",
     "report_capture.py": "50fc2d862c17d8b7d6c1b58b6253711834fa12b6da0deca87a74c8f5140557c9",
     "nnls_visualization.py": "6658c96312f45c345540b1c8c92dcb006692dca34dacd7e5315c75065187c664",
     "font_support.py": "31ef5906208472e277ffd5dd40f843b0196f73e56328d05c4f54688d413bf27c"
@@ -35,9 +35,11 @@
     "svm_prediction_matrix": "2.8.7",
     "typography": "2.8.11",
     "preprocessing_performance": "2.8.9",
-    "cross_model_assignments": "2.8.10"
+    "cross_model_assignments": "2.8.10",
+    "bulk_exclusion": "2.8.12",
+    "plot_label_defaults": "2.8.12"
   },
-  "app_version": "2.8.11",
+  "app_version": "2.8.12",
   "assets": {
     "row_selection_frontend/index.html": "19a1b4f7f5126d303e5a19607ac0e78bee437bd8f5fdc2cc7e895d6deeeb194c",
     "row_selection_frontend/selection.js": "39b3d3c48a6f986bdf69b8d312a1204e256dc1f5af001c20aadc42b5f11abf5f",
