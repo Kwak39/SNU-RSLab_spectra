@@ -12,6 +12,7 @@ import math
 import re
 from pathlib import Path
 import tempfile
+import threading
 
 import matplotlib as mpl
 from matplotlib import font_manager
@@ -24,7 +25,8 @@ LOADED_ASSET_SHA256 = {'fonts/'+p.name: hashlib.sha256(p.read_bytes()).hexdigest
 ARIAL_INSTALLER_SHA256 = '85297a4d146e9c87ac6f74822734bdee5f4b2a722d7eaa584b7f2cbf76f478f6'
 FONT_FAMILIES = ['Arial', 'Freesentation']
 WEB_FONT_FAMILY = 'Arial, RSLabFreesentation, sans-serif'
-_font_temp = None
+_ARIAL_FILES = {}
+_FONT_LOCK = threading.RLock()
 
 
 def _core_arial_fonts(destination):
@@ -82,24 +84,54 @@ def _core_arial_fonts(destination):
         lib.archive_read_free(reader)
 
 
+def _set_math_fonts(paths):
+    # Mathtext also gets explicit file patterns rather than family-name lookup.
+    pattern = lambda bold=False,italic=False: font_manager.FontProperties(fname=paths[(bold,italic)]).get_fontconfig_pattern()
+    mpl.rcParams.update({'font.family': FONT_FAMILIES, 'font.sans-serif': FONT_FAMILIES,
+        'axes.unicode_minus':False, 'mathtext.fontset':'custom',
+        'mathtext.rm':pattern(), 'mathtext.it':pattern(italic=True), 'mathtext.bf':pattern(bold=True),
+        'mathtext.sf':pattern(), 'mathtext.cal':pattern(), 'mathtext.tt':pattern(), 'mathtext.fallback':'stix'})
+
+
+def _ensure_arial_paths():
+    """Keep actual files, ignore stale registry entries, and repair deleted paths."""
+    global _ARIAL_FILES
+    with _FONT_LOCK:
+        if len(_ARIAL_FILES) == 4 and all(Path(p).is_file() for p in set(_ARIAL_FILES.values())):
+            return _ARIAL_FILES
+        found = {}
+        # Do not call module-level findfont: it may be bound to an earlier
+        # FontManager and may contain paths from a previous Streamlit import.
+        for entry in font_manager.fontManager.ttflist:
+            if entry.name != 'Arial' or not Path(entry.fname).is_file(): continue
+            weight = entry.weight if isinstance(entry.weight,(int,float)) else font_manager.weight_dict.get(entry.weight,400)
+            found.setdefault((weight>=600,entry.style in ('italic','oblique')),str(Path(entry.fname).resolve()))
+        if (False,False) not in found or (True,False) not in found:
+            # A plain private directory intentionally survives module reloads.
+            # TemporaryDirectory used here before could delete registered fonts
+            # as soon as the old module object was replaced.
+            directory = Path(tempfile.mkdtemp(prefix='rslab_arial_files_'))
+            names = {'arial.ttf':(False,False),'arialbd.ttf':(True,False),
+                     'ariali.ttf':(False,True),'arialbi.ttf':(True,True)}
+            found = {}
+            for path in _core_arial_fonts(directory):
+                font_manager.fontManager.addfont(path)
+                found[names[path.name.lower()]] = str(path.resolve())
+        # A local machine with just regular/bold Arial can still display all
+        # spectra; prefer real italic files whenever they are available.
+        found.setdefault((False,True),found[(False,False)])
+        found.setdefault((True,True),found[(True,False)])
+        _ARIAL_FILES = found
+        _set_math_fonts(found)
+        return _ARIAL_FILES
+
+
 @lru_cache(maxsize=1)
 def configure():
-    """Register real fonts once per Python process, before any plots are built."""
-    global _font_temp
-    for name in ('Freesentation-4Regular.ttf', 'Freesentation-7Bold.ttf'):
+    """Register Korean files and retain concrete Arial paths once per import."""
+    for name in ('Freesentation-4Regular.ttf','Freesentation-7Bold.ttf'):
         font_manager.fontManager.addfont(FONT_DIR/name)
-    # Prefer installed Arial (Windows/macOS). Cloud uses the bundled package.
-    present = {(entry.name, entry.style, entry.weight) for entry in font_manager.fontManager.ttflist}
-    has_regular = any(n == 'Arial' and s == 'normal' and w in (400, 'normal') for n,s,w in present)
-    has_bold = any(n == 'Arial' and s == 'normal' and w in (700, 'bold') for n,s,w in present)
-    if not (has_regular and has_bold):
-        _font_temp = tempfile.TemporaryDirectory(prefix='rslab_arial_')
-        for path in _core_arial_fonts(Path(_font_temp.name)):
-            font_manager.fontManager.addfont(path)
-    mpl.rcParams.update({'font.family': FONT_FAMILIES, 'font.sans-serif': FONT_FAMILIES,
-        'axes.unicode_minus': False, 'mathtext.fontset': 'custom',
-        'mathtext.rm': 'Arial', 'mathtext.it': 'Arial:italic', 'mathtext.bf': 'Arial:bold',
-        'mathtext.sf': 'Arial', 'mathtext.cal': 'Arial', 'mathtext.tt': 'Arial', 'mathtext.fallback': 'stix'})
+    _ensure_arial_paths()
     return tuple(FONT_FAMILIES)
 
 
@@ -107,10 +139,11 @@ _KOREAN = re.compile(r'[\u1100-\u11ff\u3130-\u318f\ua960-\ua97f\uac00-\ud7ff]')
 _RUNS = re.compile(r'[\u1100-\u11ff\u3130-\u318f\ua960-\ua97f\uac00-\ud7ff]+|[^\u1100-\u11ff\u3130-\u318f\ua960-\ua97f\uac00-\ud7ff]+')
 
 
-@lru_cache(maxsize=8)
 def _arial_path(bold=False, italic=False):
-    return font_manager.findfont(font_manager.FontProperties(family='Arial',
-        weight='bold' if bold else 'normal', style='italic' if italic else 'normal'), fallback_to_default=False)
+    key = (bool(bold),bool(italic))
+    path = _ARIAL_FILES.get(key)
+    if path is None or not Path(path).is_file(): path = _ensure_arial_paths()[key]
+    return path
 
 
 def _explicit_runs(text, properties):

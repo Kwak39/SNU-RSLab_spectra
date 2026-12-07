@@ -1,6 +1,6 @@
 {
   "release": "GATE-2.7.1",
-  "built_at_utc": "2026-12-07T11:56:06+00:00",
+  "built_at_utc": "2026-12-07T12:09:36+00:00",
   "sha256": {
     "preprocess_core.py": "66bd3f9cab0a5896e24e38773d3739189a3bb07b79204727d0f569ce0f7e4ade",
     "preprocess_ui.py": "6c50d40533f85a78ed71896e93481e3913c854686f0d0fa1dc3c650c602655d3",
@@ -9,16 +9,16 @@
     "blank_gate_core.py": "fb985ec374e2bd7dfb53b7af8c4a0509afd62995d5e86874ecd13faa059de094",
     "blank_gate_ui.py": "0aed81ce72167477f1c646103d8c33e29c5683ef7e6a3602e826c4503264da43",
     "split_ui.py": "1d4ed33fcb54505ca7c55954c98d62aab6afaee95f68b9148bd0e859c83ad540",
-    "ui_helpers.py": "6f5d1510bf027bdaff421234d4b9a807f85df5342756f064a1b1e37ea01b47ba",
-    "__init__.py": "7df75a34438ac4c50c902ac410cf177e386b691eff74c72ffdda2a8c32ad4001",
+    "ui_helpers.py": "04ecccfd407f121c5cf5b79a8852174053cd3a1cb68886c4a4d5c4a6f301bf13",
+    "__init__.py": "f1900ef2a87fff20b81c50ecdde22e9af390067090ab7f191ea44504696dcd15",
     "svm_review.py": "2e3f4568ea60669da3a35b255f92adacfb22a1fb35c15a768cd5a25097836869",
     "pipeline_status.py": "a9579f33a424e064cef08752c162464724cc88fafbb2c026e28228e2551edc98",
     "row_selection.py": "c176a1c2570238aeb96d0bad6946744da45edea034f7b54a33f9a201cdf4c597",
     "text_input_ui.py": "e8ee01d46a2a7309eb3d5f5b92fa652a1eed2d04865c05634f7344edb7fe5e54",
-    "analysis_report.py": "5ee47a0c818aeb22a6ced8ad9e38c9922a5217543c12473a06a0f744069f81f8",
+    "analysis_report.py": "b15ee6dc7191531964dba311b59bf56432f810183b72318c685e4eac9649fb37",
     "report_capture.py": "50fc2d862c17d8b7d6c1b58b6253711834fa12b6da0deca87a74c8f5140557c9",
     "nnls_visualization.py": "6658c96312f45c345540b1c8c92dcb006692dca34dacd7e5315c75065187c664",
-    "font_support.py": "4b4779de11d318d4b44e1bffbe13be182552f09ce659f116de935fe49e340bb4"
+    "font_support.py": "31ef5906208472e277ffd5dd40f843b0196f73e56328d05c4f54688d413bf27c"
   },
   "features": {
     "svm_prediction_overlay": "SVM-VIEW-2.7.2",
@@ -33,11 +33,11 @@
     "nnls_contribution_visualization": "2.8.7",
     "plot_display_names": "2.8.7",
     "svm_prediction_matrix": "2.8.7",
-    "typography": "2.8.10",
+    "typography": "2.8.11",
     "preprocessing_performance": "2.8.9",
     "cross_model_assignments": "2.8.10"
   },
-  "app_version": "2.8.10",
+  "app_version": "2.8.11",
   "assets": {
     "row_selection_frontend/index.html": "19a1b4f7f5126d303e5a19607ac0e78bee437bd8f5fdc2cc7e895d6deeeb194c",
     "row_selection_frontend/selection.js": "39b3d3c48a6f986bdf69b8d312a1204e256dc1f5af001c20aadc42b5f11abf5f",
