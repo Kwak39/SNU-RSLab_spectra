@@ -1,22 +1,23 @@
 {
   "release": "GATE-2.7.1",
-  "built_at_utc": "2026-12-07T07:53:23+00:00",
+  "built_at_utc": "2026-12-07T09:05:29+00:00",
   "sha256": {
     "preprocess_core.py": "a2b1e647f3fa8e99529d1b108dc7097eb9e84efc1c4a5319b7941f92414c2cf9",
-    "preprocess_ui.py": "665f81a6fa574308f6bad19dc949f070a8a3e5a5da7af2643db654674e0de175",
+    "preprocess_ui.py": "34a3c592f3f20f798b165fd80fc017c81f74886a1720559e86a873d5737de297",
     "workflow.py": "dd1dcab53922428125f52a089e6727b49ff3a4d48b7c66c76c853e8b95af90c6",
-    "ml_ui.py": "5035c3f30626f27e01a2326335a2578883a3483396baa023dceda301c11a9b91",
+    "ml_ui.py": "f76b87543c710ab1b6c4b18794ad0bc50b6d4db42051a6aa506fb38c58422434",
     "blank_gate_core.py": "fb985ec374e2bd7dfb53b7af8c4a0509afd62995d5e86874ecd13faa059de094",
     "blank_gate_ui.py": "0aed81ce72167477f1c646103d8c33e29c5683ef7e6a3602e826c4503264da43",
     "split_ui.py": "babd88f5720c7b532067b1319f0dace8877e6bf9c8cd6d101e579b9a2a4a850e",
-    "ui_helpers.py": "d8770759025dbb01d707e56054911ba541a211009c2c932c3b1ce8c3428d7ebd",
-    "__init__.py": "9ca5a55af4b214ae6ff8bf5e2f8ef5dd0e97fa59cc1c99843ad7bf3602793a8f",
+    "ui_helpers.py": "d91a977a6da4a15a245646a086a1bcea0213c40e9c241a011e2b406fc36093d7",
+    "__init__.py": "16f45e90c4c35a367d2f69832430dd072c3b6e1f0f27958c78e845b9629b1a45",
     "svm_review.py": "018a5723e1f4942e64d03b32dc67d834de66f6a2185a661536880dbeaca66a42",
     "pipeline_status.py": "7b972a150703a85566a7e68db08f4a949d509c99bfb2e117919d40cb175389f4",
     "row_selection.py": "60ee96cea0b770141f9d021729ca2090219b26a391a3dc304cd02ae50b3ed0c5",
     "text_input_ui.py": "d77f39b0fa33235062fe3c43a3b5904162d8816ae9cbb6ab47df590f5abd3ee6",
-    "analysis_report.py": "702acb66fcf2b31a5527c4a9be957925ebea3cff47a7b5fae8c2defa2e1c1381",
-    "report_capture.py": "50fc2d862c17d8b7d6c1b58b6253711834fa12b6da0deca87a74c8f5140557c9"
+    "analysis_report.py": "77504b930914a77db4d3c6a0f7dbf90711b86e129b24f472f7e2dfdfa9fe975a",
+    "report_capture.py": "50fc2d862c17d8b7d6c1b58b6253711834fa12b6da0deca87a74c8f5140557c9",
+    "nnls_visualization.py": "72d8d695e7076c57f29be0db2d888cc1c9d98865d8ea35c683dbd9290abc5ccd"
   },
   "features": {
     "svm_prediction_overlay": "SVM-VIEW-2.7.2",
@@ -27,9 +28,10 @@
     "filename_selection": "2.8.3",
     "bulk_label_editor": "2.8.4",
     "text_input_ui": "2.8.4",
-    "analysis_markdown_report": "2.8.5"
+    "analysis_markdown_report": "2.8.5",
+    "nnls_contribution_visualization": "2.8.6"
   },
-  "app_version": "2.8.5",
+  "app_version": "2.8.6",
   "assets": {
     "row_selection_frontend/index.html": "29f9c3de86c4eb466ac79a230d073141de25c3a4a2a721b3bb492e45e365acb2",
     "row_selection_frontend/selection.js": "536f3f40a6d0b049081f7071cb7a576ce3cbb3acd66c0849f7cbed807d04d7cb"

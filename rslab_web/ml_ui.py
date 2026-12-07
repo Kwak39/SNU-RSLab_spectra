@@ -20,7 +20,7 @@ from .common import (broken_line, content_hashes, csv_bytes, file_pairs, json_by
                      load_files, signature, zip_bytes)
 from .workflow import clear_results, nnls_from_subset
 from .ui_helpers import section_header, cached_png
-from . import svm_review, report_capture, analysis_report
+from . import svm_review, report_capture, analysis_report, nnls_visualization
 
 
 INPUT_PATCH = 'GATE-2.7.1'
@@ -388,6 +388,7 @@ def _analysis_report_download(tool, result, review_config=None, review_rows=None
     context = st.session_state.get(tool + '_pipeline_context')
     token = hashlib.sha256(json_bytes(dict(version=__version__, context=context,
         review_config=review_config, revision=result.get('review_revision', 0),
+        contribution_display=result.get('contribution_display'),
         decisions=sorted(result.get('review_decisions', {}).items())))).hexdigest()
     cached = result.get('_analysis_report_cache')
     if cached is None or cached[0] != token:
@@ -621,19 +622,30 @@ def _labeled_refs(packet, labels):
     return dict(packet, data=spectra, original_sources=[s.source for s in packet['data']])
 
 
-def _nnls_zip(result, index):
+def _nnls_zip(result, index, display_config=None, plot_png=None):
     spectrum = result['tests'][index]
     grid = result['grid']
     y = np.interp(grid, spectrum.axis, spectrum.y)
     fit = result['norms'][index] * (result['A'] @ result['coeff'][index])
+    display_config = dict(display_config or result.get('contribution_display') or
+                          dict(min_contribution_pct=5., max_components=3))
     settings = dict(alpha=result['alpha'], policy=result['policy'], strict_axis=result['strict_axis'],
         references=result['names'], grid=grid, similar_pairs=result['similar_pairs'],
+        contribution_display=display_config,
+        display_interpretation='Display-only cutoff/top-K. Full coefficients and reconstruction remain unchanged; no renormalization.',
         interpretation='Normalized-reference fitting coefficients; not concentration or detection probability')
     with tempfile.TemporaryDirectory(prefix='rslab_nnls_') as temp:
         path = Path(temp) / 'contributions.csv'
         nnls_core.export_results(path, result)
-        return zip_bytes({'contributions.csv': path.read_bytes(), 'settings.json': json_bytes(settings),
-            f'fit_{index+1}.csv': csv_bytes(['Raman shift (cm^-1)', 'test', 'fit', 'residual'], zip(grid, y, fit, y-fit))})
+        view = nnls_visualization.contribution_view(result, index,
+            display_config['min_contribution_pct'], display_config['max_components'])
+        files = {'contributions.csv': path.read_bytes(), 'settings.json': json_bytes(settings),
+            f'fit_{index+1}.csv': csv_bytes(['Raman shift (cm^-1)', 'test', 'fit', 'residual'], zip(grid, y, fit, y-fit)),
+            f'components_{index+1}.csv': csv_bytes(['reference_index','reference','coefficient','contribution_pct','displayed'],
+                ((j+1, name, result['coeff'][index,j], view['percentages'][j], bool(view['visible'][j]))
+                 for j, name in enumerate(result['names'])))}
+        if plot_png is not None: files[f'visualization_{index+1}_300dpi.png'] = plot_png
+        return zip_bytes(files)
 
 
 def _nnls_reference_names(refs, policy):
@@ -647,21 +659,8 @@ def _nnls_reference_names(refs, policy):
     return names
 
 
-def _nnls_figure(result, index):
-    grid = result['grid']
-    spectrum = result['tests'][index]
-    y = np.interp(grid, spectrum.axis, spectrum.y)
-    fit = result['norms'][index] * (result['A'] @ result['coeff'][index])
-    fig, axes = plt.subplots(1, 2, figsize=(11, 3), dpi=300)
-    axes[0].plot(*broken_line(grid, y), label='Test')
-    axes[0].plot(*broken_line(grid, fit), label='Reconstruction')
-    axes[0].legend(fontsize=8)
-    axes[1].plot(*broken_line(grid, y-fit), color='#b44646')
-    axes[1].set_ylabel('Residual')
-    for ax in axes:
-        ax.set_xlabel('Raman shift (cm$^{-1}$)')
-    fig.tight_layout()
-    return fig
+def _nnls_figure(result, index, min_pct=5., max_components=3):
+    return nnls_visualization.contribution_figure(result, index, min_pct, max_components)
 
 
 def nnls():
@@ -721,26 +720,49 @@ def nnls():
     result = st.session_state.get('nnls_result')
     if result is None:
         return
-    st.markdown('**Fitting 결과**')
+    section_header('성분 기여도 · 선형 조합',
+        '막대는 정규화된 NNLS 계수의 상대 기여율입니다. 농도나 함량이 아닙니다. '
+        '가로축은 이번 fitting에 사용한 모든 reference의 원래 순서로 고정하며, TEST를 바꿔도 순서와 색이 유지됩니다.\n\n'
+        '**표시 기여율 하한** 이상인 성분에서 **최대 표시 성분 수**만 보여줍니다. 0개는 개수 제한 없음입니다. '
+        '기본 5%/3개는 보기 위한 시작값입니다. 생략 후 합계를 100%로 다시 맞추지 않습니다.\n\n'
+        '이 설정은 fitting 계수를 바꾸지 않습니다. α는 계산 단계의 희소성 조건이며 최대 성분 수를 보장하지 않습니다. '
+        '재구성/잔차와 원본 CSV는 모든 fitting 성분을 사용하고, 성분별 곡선은 표시된 항목만 보여줍니다.')
+    a, b = st.columns(2)
+    cutoff = float(a.number_input('표시 기여율 하한 (%)', min_value=0., max_value=100., value=5., step=1., key='nnls_view_min_pct'))
+    limit = int(b.number_input('최대 표시 성분 수 (0=전체)', min_value=0, value=3, step=1, key='nnls_view_max_components'))
+    display_config = dict(min_contribution_pct=cutoff, max_components=limit)
+    result['contribution_display'] = dict(display_config)
     rows = []
     for i, spectrum in enumerate(result['tests']):
         rel, rmse, status = result['metrics'][i]
+        view = nnls_visualization.contribution_view(result, i, cutoff, limit)
+        components = '; '.join(f'{result["names"][j]}: {view["percentages"][j]:.1f}%' for j in view['indices'])
         rows.append(dict(sample=spectrum.name, source=spectrum.source, relative_residual=rel,
-            RMSE=rmse, status=status,
-            **{name: value for name, value in zip(result['names'], nnls_core.contributions(result['coeff'][i]))}))
+            RMSE=rmse, status=status, displayed_components=components or '(표시 기준 충족 없음)',
+            omitted_contribution_pct=view['omitted_total']))
     st.dataframe(pd.DataFrame(rows), hide_index=True, width='stretch', height=min(300, 38+35*len(rows)))
     st.caption(f'결과 설정 α={result["alpha"]:g} · {result["policy"]} · 동일 축={result["strict_axis"]}')
-    with st.expander('Fitting · 잔차 확인'):
-        index = int(st.number_input('시료 번호', 1, len(rows), 1, key='nnls_plot_index')) - 1
-        if 'prediction_view_id' not in result:
-            result['prediction_view_id'] = uuid.uuid4().hex
-        st.image(cached_png('nnls_fit', (result['prediction_view_id'], index),
-            lambda: _nnls_figure(result, index)), width='stretch')
+    if 'prediction_view_id' not in result: result['prediction_view_id'] = uuid.uuid4().hex
+    index = int(st.selectbox('확인할 TEST spectrum', range(len(rows)),
+        format_func=lambda i: f'{i+1} · {result["tests"][i].source} · {result["tests"][i].name}',
+        key='nnls_plot_index_'+result['prediction_view_id']))
+    view = nnls_visualization.contribution_view(result, index, cutoff, limit)
+    st.caption(f'표시 {len(view["indices"])}개 / {view["shown_total"]:.1f}% · '
+               f'생략 {view["omitted_count"]}개 / {view["omitted_total"]:.1f}% · 모든 reference 축 고정')
+    if not view['indices']: st.caption('표시 기준을 충족한 성분이 없습니다. 전체 재구성과 잔차는 아래에 유지됩니다.')
+    plot_png = cached_png('nnls_fit', (result['prediction_view_id'], index, cutoff, limit),
+        lambda: _nnls_figure(result, index, cutoff, limit))
+    st.image(plot_png, width='stretch')
+    with st.expander('고정 reference 순서 · 전체 기여율'):
+        st.dataframe(pd.DataFrame([dict(component=j+1, reference=name,
+            coefficient=result['coeff'][index, j], contribution_pct=view['percentages'][j],
+            displayed=bool(view['visible'][j])) for j, name in enumerate(result['names'])]),
+            hide_index=True, width='stretch', height=min(260, 38+35*len(result['names'])))
     if result['similar_pairs']:
         with st.expander('유사한 reference 확인'):
             section_header('유사도 해석', 'Cosine > 0.98인 기준 스펙트럼 쌍입니다. 서로 비슷한 reference는 계수가 나뉠 수 있으므로 '
                 '기여율만으로 혼합 여부를 판단하지 말고 fitting과 잔차를 함께 확인하세요.')
             st.dataframe(pd.DataFrame(result['similar_pairs'], columns=['Reference A', 'Reference B', 'Cosine']), hide_index=True)
-    st.download_button('NNLS 결과 ZIP 다운로드', data=lambda: _nnls_zip(result, index),
+    st.download_button('NNLS 결과 ZIP 다운로드', data=lambda cfg=dict(display_config), png=plot_png, row=index: _nnls_zip(result, row, cfg, png),
         file_name='RSLab_NNLS_results.zip', mime='application/zip', key='nnls_download', on_click='ignore')
     _analysis_report_download('nnls', result)

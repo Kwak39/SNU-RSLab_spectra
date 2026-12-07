@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 
 import numpy as np
+from .nnls_visualization import contribution_view
 
 LOADED_SOURCE_SHA256 = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
 UNKNOWN = '기록 없음 / unknown'
@@ -214,7 +215,21 @@ def _nnls(parts, result):
     parts.append('Reference coefficient 및 relative contribution은 선택한 기준 스펙트럼 표현 내의 값이며 농도·함량·검출 확률이 아닙니다.')
     parts.append(_json({key: result.get(key, UNKNOWN) for key in ('alpha', 'policy', 'strict_axis', 'aligned', 'similar_pairs')}))
     names = list(map(str, result.get('names', [])))
-    parts.append(_table(['reference_index', 'reference_name'], enumerate(names)))
+    parts.append(_table(['reference_index_1based', 'reference_name'], enumerate(names, 1)))
+    display = result.get('contribution_display')
+    if display:
+        parts.append('### 성분 기여도 표시 기준')
+        parts.append(_json(display))
+        parts.append('표시용 threshold/최대 성분 수이며 fitting 제약이나 검출 기준이 아닙니다. '
+                     '가로축 reference 순서는 전체 TEST에서 고정합니다. 생략 후 100%로 재정규화하지 않습니다. '
+                     '원래 계수·전체 재구성·잔차와 아래 원래 fitting 요약은 변경하지 않습니다.')
+        views = []
+        for i, spectrum in enumerate(result.get('tests', [])):
+            view = contribution_view(result, i, display['min_contribution_pct'], display['max_components'])
+            shown = '; '.join(f'{names[j]}: {view["percentages"][j]:.6g}%' for j in view['indices'])
+            views.append((_file(spectrum.source), spectrum.name, shown or '표시 기준 충족 없음',
+                          view['shown_total'], view['omitted_total']))
+        parts.append(_table(['file','spectrum','displayed_references','shown_contribution_pct','omitted_contribution_pct'], views))
     statuses = Counter(str(m[2]) for m in result.get('metrics', []))
     parts.append(_table(['fit_status', 'spectra_count'], sorted(statuses.items())))
     def distribution(index):
@@ -241,7 +256,7 @@ def _nnls(parts, result):
                  '별도의 잔차 cutoff를 자동 적용한 것으로 해석하지 마세요.')
 
 
-def build_markdown(tool, result, review_config=None, review_rows=None, current_context=None, app_version='2.8.5'):
+def build_markdown(tool, result, review_config=None, review_rows=None, current_context=None, app_version='2.8.6'):
     """Return UTF-8 Markdown bytes; never mutate results or evaluate a model."""
     if tool not in ('svm', 'knn', 'nnls'):
         raise ValueError('지원하는 모델은 svm, knn, nnls입니다.')
