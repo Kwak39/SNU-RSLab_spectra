@@ -49,51 +49,73 @@ def linear_combination(result, index, view):
     return observed, fit, observed-fit, components
 
 
-def contribution_figure(result, index, min_pct=5., max_components=3):
+def plot_text(artist):
+    """Render user plot labels literally, using an installed CJK font if available."""
+    artist.set_parse_math(False)
+    fonts = {f.name for f in font_manager.fontManager.ttflist}
+    font = next((n for n in ('Noto Sans CJK KR', 'Noto Sans CJK JP', 'NanumGothic',
+        'Malgun Gothic', 'AppleGothic', 'Noto Serif CJK JP') if n in fonts), None)
+    if font: artist.set_fontfamily(font)
+    return artist
+
+
+def _names(result, reference_names=None, test_name=None, index=0):
+    names = list(result['names'] if reference_names is None else reference_names)
+    if len(names) != len(result['names']): raise ValueError('Reference 표시 이름 개수가 다릅니다.')
+    return list(map(str, names)), str(test_name if test_name is not None else result['tests'][index].name)
+
+
+def _colors(count):
+    return [plt.get_cmap('tab20')((i % 10)*2 + (i//10) % 2) for i in range(count)]
+
+
+def contribution_figure(result, index, min_pct=5., max_components=3, reference_names=None, test_name=None):
+    """Standalone contribution chart. Every TEST keeps the complete reference axis."""
     view = contribution_view(result, index, min_pct, max_components)
-    observed, fit, residual, components = linear_combination(result, index, view)
-    count = len(view['names'])
-    # Keep every reference in its fitted order, including suppressed/zero bars.
-    figure = plt.figure(figsize=(max(11., min(18., count*.65)), 7.4), dpi=300)
-    layout = figure.add_gridspec(2, 2, height_ratios=[1, 1.3], hspace=.65, wspace=.23)
-    bars = figure.add_subplot(layout[0, :])
-    spectrum_ax = figure.add_subplot(layout[1, 0])
-    residual_ax = figure.add_subplot(layout[1, 1])
-    colors = [plt.get_cmap('tab20')((i % 10)*2 + (i//10) % 2) for i in range(count)]
+    names, title = _names(result, reference_names, test_name, index)
+    count = len(names)
+    # Grow the bottom margin for long names rather than truncating their text.
+    longest = max(map(len, names), default=0)
+    extra = min(5., longest*.045)
+    figure, bars = plt.subplots(figsize=(max(11., min(22., count*.65)), 3.8+extra), dpi=300)
     positions = np.arange(count)
-    bars.bar(positions, view['shown_percentages'], color=colors, width=.65)
+    bars.bar(positions, view['shown_percentages'], color=_colors(count), width=.65)
     for j in view['indices']:
         bars.annotate(f'{view["percentages"][j]:.1f}%', (j, view['percentages'][j]),
                       ha='center', va='bottom', fontsize=8, xytext=(0, 3), textcoords='offset points')
-    fonts = {f.name for f in font_manager.fontManager.ttflist}
-    cjk = next((name for name in ('Noto Sans CJK KR', 'Noto Sans CJK JP', 'NanumGothic',
-                                'Malgun Gothic', 'AppleGothic', 'Noto Serif CJK JP') if name in fonts), None)
-    labels = []
-    for i, name in enumerate(view['names']):
-        text = str(name)
-        if not cjk and any('\u3040' <= char <= '\u9fff' or '\uac00' <= char <= '\ud7af' for char in text):
-            text = f'Reference {i+1:02d}'
-        labels.append(text if len(text) <= 42 else text[:39]+'…')
-    bars.set_xticks(positions, labels, rotation=30, ha='right', fontsize=8)
-    for label in bars.get_xticklabels():
-        label.set_parse_math(False)
-        if cjk: label.set_fontfamily(cjk)
-    bars.set(xlim=(-.6, count-.4), ylim=(0, 110), ylabel='Relative coefficient contribution (%)',
-        title=f'Reference contributions | shown {view["shown_total"]:.1f}% | omitted {view["omitted_total"]:.1f}%')
+    bars.set_xticks(positions, names, rotation=35, ha='right', fontsize=8)
+    for label in bars.get_xticklabels(): plot_text(label)
+    bars.set(xlim=(-.6, count-.4), ylim=(0, 110), ylabel='Relative coefficient contribution (%)')
+    plot_text(bars.set_title(title))
+    figure.text(.99, .98, f'Shown {view["shown_total"]:.1f}% | omitted {view["omitted_total"]:.1f}%',
+                ha='right', va='top', fontsize=8)
     bars.grid(axis='y', alpha=.15)
     bars.set_axisbelow(True)
-    spectrum_ax.plot(*broken_line(result['grid'], observed), color='#243947', lw=1.3, label='TEST')
+    figure.tight_layout(rect=(0, 0, 1, .95))
+    return figure
+
+
+def reconstruction_figure(result, index, min_pct=5., max_components=3, reference_names=None, test_name=None):
+    """Reconstruction and full-solution residual, separate from contribution bars."""
+    view = contribution_view(result, index, min_pct, max_components)
+    names, title = _names(result, reference_names, test_name, index)
+    observed, fit, residual, components = linear_combination(result, index, view)
+    colors = _colors(len(names))
+    figure, (spectrum_ax, residual_ax) = plt.subplots(1, 2, figsize=(12.3, 3.6), dpi=300)
+    spectrum_ax.plot(*broken_line(result['grid'], observed), color='#243947', lw=1.3, label=title)
     spectrum_ax.plot(*broken_line(result['grid'], fit), color='#111111', ls='--', lw=1.2, label='Full reconstruction')
     for j, component in components:
         spectrum_ax.plot(*broken_line(result['grid'], component), color=colors[j], lw=.9,
-            alpha=.8, label=f'Component {j+1:02d} ({view["percentages"][j]:.1f}%)')
+            alpha=.8, label=f'{names[j]} ({view["percentages"][j]:.1f}%)')
     spectrum_ax.set_title('TEST + reconstruction + displayed weighted references', fontsize=9)
     spectrum_ax.set_ylabel('Intensity')
-    spectrum_ax.legend(fontsize=7)
+    legend = spectrum_ax.legend(fontsize=7)
+    for label in legend.get_texts(): plot_text(label)
     residual_ax.plot(*broken_line(result['grid'], residual), color='#ae4a56', lw=1.)
     residual_ax.axhline(0, color='gray', lw=.6, alpha=.5)
     residual_ax.set_title('Residual of the full fitted solution', fontsize=9)
     residual_ax.set_ylabel('TEST − full reconstruction')
     for ax in (spectrum_ax, residual_ax): ax.set_xlabel('Raman shift (cm$^{-1}$)')
-    figure.subplots_adjust(bottom=.1, top=.94)
+    plot_text(figure.suptitle(title, fontsize=10))
+    figure.tight_layout()
     return figure

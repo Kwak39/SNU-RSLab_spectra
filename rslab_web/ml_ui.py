@@ -240,16 +240,112 @@ def svm_overlay_data(result, row, normalization='L2'):
                 zero=bool(result['zero'][row]))
 
 
+def _plot_name_defaults(result, tool):
+    if tool == 'nnls':
+        tests = [f'{str(t.source).replace(chr(92), "/").rsplit("/", 1)[-1]} · {t.name}' for t in result['tests']]
+        return dict(references=list(map(str, result['names'])), tests=tests)
+    data = result['data']
+    tests = [str(label) if str(label).strip() else
+        f'{str(source).replace(chr(92), "/").rsplit("/", 1)[-1]} · {name}'
+        for label, source, name in zip(result['labels'], data.sources, data.names)]
+    return dict(tests=tests)
+
+
+def _plot_name_editor(result, tool):
+    defaults = _plot_name_defaults(result, tool)
+    aliases = result.setdefault('plot_display_names', {k: list(v) for k, v in defaults.items()})
+    view_id = result.setdefault('prediction_view_id', uuid.uuid4().hex)
+    with st.expander('그림에 표시할 이름 편집'):
+        st.caption('표시 이름만 수정합니다. 파일명·학습 Label·정답·계수·예측은 유지됩니다. 여러 이름을 고친 뒤 한 번에 적용하세요. 페이지를 바꾸기 전 적용하세요.')
+        slices = {}
+        for role, names in aliases.items():
+            page = int(st.number_input(('Reference' if role == 'references' else 'TEST')+' 이름 페이지',
+                min_value=1, max_value=max(1, (len(names)+99)//100), value=1,
+                key=f'{tool}_plot_page_{view_id}_{role}'))
+            start = (page-1)*100
+            slices[role] = (start, min(start+100, len(names)))
+        with st.form(f'{tool}_plot_names_{view_id}'):
+            edited = {}
+            for role, (start, stop) in slices.items():
+                frame = pd.DataFrame([dict(number=i+1, original=defaults[role][i], display_name=aliases[role][i])
+                    for i in range(start, stop)])
+                st.caption('Reference 가로축·범례' if role == 'references' else 'TEST 제목·범례·행 이름')
+                edited[role] = st.data_editor(frame, hide_index=True, width='stretch',
+                    disabled=['number', 'original'], num_rows='fixed',
+                    height=min(330, 38+35*len(frame)),
+                    column_config={'number':'번호', 'original':'원래 이름 (유지)', 'display_name':'그림 표시 이름'},
+                    key=f'{tool}_plot_names_table_{view_id}_{role}_{start}')
+            if st.form_submit_button('그림 이름 일괄 적용'):
+                for role, frame in edited.items():
+                    start, stop = slices[role]
+                    for offset, value in enumerate(frame['display_name'].tolist()):
+                        i = start+offset
+                        aliases[role][i] = str(value).strip() if pd.notna(value) and str(value).strip() else defaults[role][i]
+                st.success('그림 표시 이름을 적용했습니다.')
+    return aliases
+
+
+def _svm_probability_figure(result, indices, names):
+    values = np.asarray(result['probabilities'])[indices, :]
+    figure, axis = plt.subplots(figsize=(max(7., min(18., len(result['classes'])*.65)),
+        max(3., len(indices)*.30+1.5)), dpi=300)
+    image = axis.imshow(values, cmap='Blues', vmin=0, vmax=1, aspect='auto')
+    axis.set_xticks(range(len(result['classes'])), list(map(str, result['classes'])), rotation=40, ha='right', fontsize=8)
+    axis.set_yticks(range(len(indices)), [names[i] for i in indices], fontsize=8)
+    for text in axis.get_xticklabels()+axis.get_yticklabels(): nnls_visualization.plot_text(text)
+    if values.size <= 500:
+        for i in range(len(indices)):
+            for j in range(values.shape[1]):
+                axis.text(j, i, f'{values[i,j]:.2f}', ha='center', va='center', fontsize=7,
+                    color='white' if values[i,j] > .55 else '#253649')
+    axis.set(xlabel='TRAIN class', ylabel='TEST', title='SVM prediction probability matrix')
+    figure.colorbar(image, ax=axis, label='Predicted class probability')
+    figure.tight_layout()
+    return figure
+
+
+def _svm_prediction_matrices(result, aliases):
+    section_header('Prediction matrix', 'TEST × 학습 클래스 표는 원래 SVM 예측 확률(0–1)입니다. 정답 Label 없이도 표시됩니다. '
+        '보류·수동 확정 전 값이며 혼합물 조성비가 아닙니다. 정답 × 예측 혼동행렬은 정답이 있는 TEST만 집계합니다. '
+        '많은 TEST는 30개씩 나눠 표시하며 그림 이름은 위에서 편집할 수 있습니다.')
+    tabs = st.tabs(['TEST × class 확률', '정답 × 예측 혼동행렬'])
+    view_id = result['prediction_view_id']
+    with tabs[0]:
+        total = len(result['probabilities'])
+        if total:
+            page = int(st.number_input('Prediction matrix 페이지 (30 TEST씩)', min_value=1,
+                max_value=max(1, (total+29)//30), value=1, key='svm_matrix_page_'+view_id))
+            indices = list(range((page-1)*30, min(page*30, total)))
+            names = aliases['tests']
+            token = (view_id, page, tuple(names[i] for i in indices))
+            png = cached_png('svm_probability_matrix', token,
+                lambda: _svm_probability_figure(result, indices, names))
+            st.image(png, width='stretch')
+            st.download_button('확률 matrix PNG 저장 · 300 dpi', data=png,
+                file_name=f'SVM_prediction_matrix_page_{page}_300dpi.png', mime='image/png',
+                key='svm_probability_png', on_click='ignore')
+    with tabs[1]:
+        if result.get('matrix') is not None:
+            png = cached_png('svm_matrix', view_id, lambda: _classification_figure(result))
+            st.image(png, width=600)
+            st.download_button('혼동행렬 PNG 저장 · 300 dpi', data=png,
+                file_name='SVM_confusion_matrix_300dpi.png', mime='image/png',
+                key='svm_confusion_png', on_click='ignore')
+        else:
+            st.caption('TEST 정답 Label이 없어 혼동행렬은 계산하지 않습니다. 위 확률 matrix는 사용할 수 있습니다.')
+
+
 def svm_overlay_figure(data):
     figure, axis = plt.subplots(figsize=(12.3, 3.2), dpi=300)
-    for values, label, color in [(data['observed'], 'Selected TEST', '#2878b5'),
+    for values, label, color in [(data['observed'], data.get('display_name', 'Selected TEST'), '#2878b5'),
                                   (data['reference'], 'Top-1 TRAIN mean', '#e38a1d')]:
         x, y = broken_line(data['axis'], values)
         axis.plot(x, y, lw=1., alpha=.9, color=color, label=label)
     axis.set(xlabel='Raman shift (cm$^{-1}$)',
              ylabel='L2-normalized intensity' if data['normalization'] == 'L2' else 'Intensity',
-             title='Selected TEST vs top-1 class TRAIN mean')
-    axis.legend(fontsize=8)
+             title=data.get('display_name', 'Selected TEST')+' vs '+data['top_class'])
+    nnls_visualization.plot_text(axis.title)
+    for text in axis.legend(fontsize=8).get_texts(): nnls_visualization.plot_text(text)
     figure.tight_layout()
     return figure
 
@@ -277,8 +373,12 @@ def _svm_prediction_overlay(result, row):
         st.warning('선택한 TEST는 0 spectrum입니다. 이 예측을 신뢰하지 마세요.')
     if 'prediction_view_id' not in result:
         result['prediction_view_id'] = uuid.uuid4().hex
-    token = (result['prediction_view_id'], int(row), normalization)
-    st.image(cached_png('svm_overlay', token, lambda: svm_overlay_figure(data)), width='stretch')
+    data['display_name'] = result.get('plot_display_names', _plot_name_defaults(result, 'svm'))['tests'][row]
+    token = (result['prediction_view_id'], int(row), normalization, data['display_name'])
+    png = cached_png('svm_overlay', token, lambda: svm_overlay_figure(data))
+    st.image(png, width='stretch')
+    st.download_button('선택 TEST 비교 PNG 저장 · 300 dpi', data=png,
+        file_name=f'SVM_TEST_{row+1}_comparison_300dpi.png', mime='image/png', key='svm_overlay_png', on_click='ignore')
 
 
 def _classification_figure(result):
@@ -297,19 +397,21 @@ def _classification_figure(result):
 
 
 def _svm_review_panel(result):
+    aliases = _plot_name_editor(result, 'svm')
+    _svm_prediction_matrices(result, aliases)
     section_header('SVM · 보류 후보 검토',
         '기준을 하나라도 충족하지 못하면 보류 후보로 둡니다. Mapping도 각 spectrum별로 검사합니다.\n\n'
         '- **Top-1 확률**: 학습 클래스 중 최고 예측 확률의 하한입니다.\n'
         '- **1·2위 차이**: 최고 확률에서 두 번째 확률을 뺀 값의 하한입니다. 작으면 두 클래스 사이에서 모호합니다.\n'
         '- **Pearson**: 선택 시 Top-1 클래스의 실제 TRAIN을 L2 정규화해 평균한 곡선과 비교합니다. 완전 일치를 요구하지 않습니다.\n\n'
-        '초기값 0.80 / 0.15는 조절을 위한 시작값입니다. Pearson은 기본 OFF이며 켜면 초기값 0.80입니다. '
+        '초기값 0.40 / 0.04는 조절을 위한 시작값입니다. Pearson은 기본 OFF이며 켜면 초기값 0.80입니다. '
         '학습에 없는 물질도 높은 확률을 받을 수 있습니다. 자동 통과는 실험자 확정과 구별됩니다. '
         '확정할 근거가 없으면 보류로 남겨 다른 분석에 사용하세요. 기준을 바꿔도 수동 판단은 유지됩니다. '
         '검토 OFF에서는 원래 SVM 예측을 사용하며, 수동 판단은 저장해 두되 적용하지 않습니다.', key='svm_review_help')
     enabled = st.checkbox('SVM 보류 기준 사용', True, key='svm_review_enabled')
     a, b, c, d = st.columns(4)
-    probability = a.number_input('Top-1 확률 하한', 0., 1., .80, .05, key='svm_review_probability')
-    gap = b.number_input('1·2위 확률 차이 하한', 0., 1., .15, .05, key='svm_review_gap')
+    probability = a.number_input('Top-1 확률 하한', 0., 1., .40, .01, key='svm_review_probability')
+    gap = b.number_input('1·2위 확률 차이 하한', 0., 1., .04, .01, key='svm_review_gap')
     use_pearson = c.checkbox('Pearson 기준도 적용', False, key='svm_review_use_pearson')
     pearson = d.number_input('Pearson 하한', 0., 1., .80, .01,
         disabled=not use_pearson, key='svm_review_pearson')
@@ -375,8 +477,6 @@ def _svm_review_panel(result):
         data=lambda cfg=dict(config), records=snapshot: svm_review.review_zip(result, cfg, records),
         file_name='RSLab_SVM_review.zip', mime='application/zip', key='svm_review_download', on_click='ignore')
     with st.expander('원래 SVM 예측 · 평가 · 다운로드'):
-        if result['matrix'] is not None:
-            st.image(cached_png('svm_matrix', view_id, lambda: _classification_figure(result)), width=600)
         st.download_button('원래 예측 결과 ZIP', data=lambda: _classifier_zip(result),
             file_name='RSLab_SVM_original_results.zip', key='svm_original_download', on_click='ignore')
         for note in result['scores']['notes']: st.caption(note)
@@ -389,6 +489,7 @@ def _analysis_report_download(tool, result, review_config=None, review_rows=None
     token = hashlib.sha256(json_bytes(dict(version=__version__, context=context,
         review_config=review_config, revision=result.get('review_revision', 0),
         contribution_display=result.get('contribution_display'),
+        plot_display_names=result.get('plot_display_names'),
         decisions=sorted(result.get('review_decisions', {}).items())))).hexdigest()
     cached = result.get('_analysis_report_cache')
     if cached is None or cached[0] != token:
@@ -622,7 +723,7 @@ def _labeled_refs(packet, labels):
     return dict(packet, data=spectra, original_sources=[s.source for s in packet['data']])
 
 
-def _nnls_zip(result, index, display_config=None, plot_png=None):
+def _nnls_zip(result, index, display_config=None, plot_png=None, reconstruction_png=None, plot_names=None):
     spectrum = result['tests'][index]
     grid = result['grid']
     y = np.interp(grid, spectrum.axis, spectrum.y)
@@ -632,6 +733,7 @@ def _nnls_zip(result, index, display_config=None, plot_png=None):
     settings = dict(alpha=result['alpha'], policy=result['policy'], strict_axis=result['strict_axis'],
         references=result['names'], grid=grid, similar_pairs=result['similar_pairs'],
         contribution_display=display_config,
+        plot_display_names=plot_names or result.get('plot_display_names'),
         display_interpretation='Display-only cutoff/top-K. Full coefficients and reconstruction remain unchanged; no renormalization.',
         interpretation='Normalized-reference fitting coefficients; not concentration or detection probability')
     with tempfile.TemporaryDirectory(prefix='rslab_nnls_') as temp:
@@ -644,7 +746,8 @@ def _nnls_zip(result, index, display_config=None, plot_png=None):
             f'components_{index+1}.csv': csv_bytes(['reference_index','reference','coefficient','contribution_pct','displayed'],
                 ((j+1, name, result['coeff'][index,j], view['percentages'][j], bool(view['visible'][j]))
                  for j, name in enumerate(result['names'])))}
-        if plot_png is not None: files[f'visualization_{index+1}_300dpi.png'] = plot_png
+        if plot_png is not None: files[f'contribution_{index+1}_300dpi.png'] = plot_png
+        if reconstruction_png is not None: files[f'reconstruction_residual_{index+1}_300dpi.png'] = reconstruction_png
         return zip_bytes(files)
 
 
@@ -659,8 +762,8 @@ def _nnls_reference_names(refs, policy):
     return names
 
 
-def _nnls_figure(result, index, min_pct=5., max_components=3):
-    return nnls_visualization.contribution_figure(result, index, min_pct, max_components)
+def _nnls_figure(result, index, min_pct=5., max_components=3, reference_names=None, test_name=None):
+    return nnls_visualization.contribution_figure(result, index, min_pct, max_components, reference_names, test_name)
 
 
 def nnls():
@@ -750,9 +853,19 @@ def nnls():
     st.caption(f'표시 {len(view["indices"])}개 / {view["shown_total"]:.1f}% · '
                f'생략 {view["omitted_count"]}개 / {view["omitted_total"]:.1f}% · 모든 reference 축 고정')
     if not view['indices']: st.caption('표시 기준을 충족한 성분이 없습니다. 전체 재구성과 잔차는 아래에 유지됩니다.')
-    plot_png = cached_png('nnls_fit', (result['prediction_view_id'], index, cutoff, limit),
-        lambda: _nnls_figure(result, index, cutoff, limit))
+    aliases = _plot_name_editor(result, 'nnls')
+    reference_names, test_name = aliases['references'], aliases['tests'][index]
+    token = (result['prediction_view_id'], index, cutoff, limit, tuple(reference_names), test_name)
+    plot_png = cached_png('nnls_contribution', token,
+        lambda: _nnls_figure(result, index, cutoff, limit, reference_names, test_name))
+    reconstruction_png = cached_png('nnls_reconstruction', token,
+        lambda: nnls_visualization.reconstruction_figure(result, index, cutoff, limit, reference_names, test_name))
     st.image(plot_png, width='stretch')
+    st.download_button('기여도 막대그래프 PNG 저장 · 300 dpi', data=plot_png,
+        file_name=f'NNLS_contribution_{index+1}_300dpi.png', mime='image/png', key='nnls_contribution_png', on_click='ignore')
+    st.image(reconstruction_png, width='stretch')
+    st.download_button('재구성·잔차 PNG 저장 · 300 dpi', data=reconstruction_png,
+        file_name=f'NNLS_reconstruction_residual_{index+1}_300dpi.png', mime='image/png', key='nnls_reconstruction_png', on_click='ignore')
     with st.expander('고정 reference 순서 · 전체 기여율'):
         st.dataframe(pd.DataFrame([dict(component=j+1, reference=name,
             coefficient=result['coeff'][index, j], contribution_pct=view['percentages'][j],
@@ -763,6 +876,6 @@ def nnls():
             section_header('유사도 해석', 'Cosine > 0.98인 기준 스펙트럼 쌍입니다. 서로 비슷한 reference는 계수가 나뉠 수 있으므로 '
                 '기여율만으로 혼합 여부를 판단하지 말고 fitting과 잔차를 함께 확인하세요.')
             st.dataframe(pd.DataFrame(result['similar_pairs'], columns=['Reference A', 'Reference B', 'Cosine']), hide_index=True)
-    st.download_button('NNLS 결과 ZIP 다운로드', data=lambda cfg=dict(display_config), png=plot_png, row=index: _nnls_zip(result, row, cfg, png),
+    st.download_button('NNLS 결과 ZIP 다운로드', data=lambda cfg=dict(display_config), png=plot_png, recon=reconstruction_png, names={k:list(v) for k,v in aliases.items()}, row=index: _nnls_zip(result, row, cfg, png, recon, names),
         file_name='RSLab_NNLS_results.zip', mime='application/zip', key='nnls_download', on_click='ignore')
     _analysis_report_download('nnls', result)

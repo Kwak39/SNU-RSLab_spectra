@@ -11,7 +11,7 @@ from .common import csv_bytes, zip_bytes
 from .svm_core import match_axis
 
 LOADED_SOURCE_SHA256 = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
-DEFAULTS = dict(enabled=True, probability=.80, gap=.15, use_pearson=False, pearson=.80)
+DEFAULTS = dict(enabled=True, probability=.40, gap=.04, use_pearson=False, pearson=.80)
 
 
 def pearson_scores(result):

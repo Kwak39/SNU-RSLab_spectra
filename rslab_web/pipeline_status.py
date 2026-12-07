@@ -125,7 +125,7 @@ def _result_cards(state, tool, context, model):
         f'TEST {n:,} spectra · 결과 생성')
     if tool == 'svm':
         config = dict(enabled=state.get('svm_review_enabled', True),
-            probability=state.get('svm_review_probability', .8), gap=state.get('svm_review_gap', .15),
+            probability=state.get('svm_review_probability', .4), gap=state.get('svm_review_gap', .04),
             use_pearson=state.get('svm_review_use_pearson', False), pearson=state.get('svm_review_pearson', .8))
         # The result renderer has already summarized current decisions this run.
         # Reuse counts without rescoring or allocating all spectrum rows again.

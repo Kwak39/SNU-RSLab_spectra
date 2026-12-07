@@ -256,7 +256,7 @@ def _nnls(parts, result):
                  '별도의 잔차 cutoff를 자동 적용한 것으로 해석하지 마세요.')
 
 
-def build_markdown(tool, result, review_config=None, review_rows=None, current_context=None, app_version='2.8.6'):
+def build_markdown(tool, result, review_config=None, review_rows=None, current_context=None, app_version='2.8.7'):
     """Return UTF-8 Markdown bytes; never mutate results or evaluate a model."""
     if tool not in ('svm', 'knn', 'nnls'):
         raise ValueError('지원하는 모델은 svm, knn, nnls입니다.')
@@ -297,6 +297,10 @@ def build_markdown(tool, result, review_config=None, review_rows=None, current_c
         _nnls(parts, result)
     else:
         _classifier(parts, tool, result, review_config, review_rows)
+    if result.get('plot_display_names'):
+        parts.extend(['### 그림 표시 이름 (계산에 미반영)',
+            '파일명·정답·학습 Label을 바꾸지 않는 그림 전용 별칭입니다. 순서는 원래 결과 행/reference 순서입니다.',
+            _json(result['plot_display_names'])])
     parts.extend(['## 7. 해석 범위',
         '- 모델/TEST 실행 당시 입력·파라미터와 다운로드 시점의 수동 검토를 구분해 기록했습니다.\n'
         '- SVM 확률·k-NN 점수는 등록 클래스 사이의 값이며 미등록 물질 부재나 화학적 동정의 증명이 아닙니다.\n'
