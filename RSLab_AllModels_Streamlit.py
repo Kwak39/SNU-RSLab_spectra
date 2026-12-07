@@ -1,10 +1,11 @@
 """Run: python -m streamlit run RSLab_AllModels_Streamlit.py"""
 import matplotlib
 matplotlib.use('Agg')
+import inspect
 
 import streamlit as st
 
-from rslab_web import ml_ui, preprocess_ui
+from rslab_web import ml_ui, preprocess_ui, pipeline_status
 from rslab_web.workflow import clear_ml
 from rslab_web.ui_helpers import HELP_CSS, section_header
 
@@ -30,20 +31,23 @@ def main():
     st.title('RSLab Spectra · All Models')
     st.caption('Spectral preprocessing · Classification · Reference fitting')
     with st.sidebar:
-        section_header('RSLab Spectra', '입력파일에서 전처리한 뒤 **ML로 보내기**를 누르세요. '
-                    'ML 탭에서 파일이나 spectrum을 선택하고 물질명(Label)과 TRAIN/TEST를 배정합니다. '
-                    'SVM·k-NN은 학습 후 예측하고, NNLS는 REFERENCE로 TEST를 fitting합니다.', key='sidebar_usage')
-        if st.button('ML 전달 데이터 · 모델 · 결과 비우기', key='clear_ml'):
-            clear_ml(st.session_state)
-            st.rerun()
-        if st.button('현재 세션 전체 비우기', key='clear_all'):
-            temp = st.session_state.get('pre_temp')
-            if temp:
-                temp.cleanup()
-            st.session_state.clear()
-            st.rerun()
-        st.caption('업로드 데이터와 결과는 현재 세션에서 사용됩니다. 필요한 결과와 모델은 다운로드하세요.')
-    tabs = st.tabs(APP_TABS)
+        pipeline_slot = st.container()
+        with st.expander('세션 관리'):
+            if st.button('ML 전달 데이터 · 모델 · 결과 비우기', key='clear_ml'):
+                clear_ml(st.session_state)
+                st.rerun()
+            if st.button('현재 세션 전체 비우기', key='clear_all'):
+                temp = st.session_state.get('pre_temp')
+                if temp:
+                    temp.cleanup()
+                st.session_state.clear()
+                st.rerun()
+            st.caption('데이터와 결과는 현재 세션에서 사용됩니다. 필요한 결과는 다운로드하세요.')
+    tab_parameters = inspect.signature(st.tabs).parameters
+    if 'key' in tab_parameters and 'on_change' in tab_parameters:
+        tabs = st.tabs(APP_TABS, key='rslab_active_tab', on_change='rerun')
+    else:
+        tabs = st.tabs(APP_TABS)
     renderers = [preprocess_ui.render, lambda: ml_ui.classifier('svm'),
                  lambda: ml_ui.classifier('knn'), ml_ui.nnls]
     for tab, render in zip(tabs, renderers):
@@ -54,6 +58,9 @@ def main():
                 st.error(f'이 탭을 처리하지 못했습니다: {exc}')
                 with st.expander('오류 상세'):
                     st.exception(exc)
+    # Render after all event handlers so the sidebar reflects this run's work.
+    with pipeline_slot:
+        pipeline_status.render(st.session_state, active_tab=st.session_state.get('rslab_active_tab'))
 
 
 if __name__ == '__main__':
