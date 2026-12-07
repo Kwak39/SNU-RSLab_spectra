@@ -7,6 +7,7 @@ import hashlib
 import json
 import subprocess
 import io
+import inspect
 import tempfile
 import zipfile
 from pathlib import Path
@@ -21,6 +22,7 @@ from .common import file_pairs
 from .workflow import UploadStore, clear_ml, clear_results, make_pool
 
 INPUT_PATCH = 'GATE-2.7.1'
+UI_PATCH = 'GATE-UI-2.7.4'
 LOADED_SOURCE_SHA256 = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
 
 
@@ -461,12 +463,17 @@ def _settings():
                                                disabled=not enabled, key='pre_exclusions')
                 margin = st.number_input('여유 폭 (cm⁻¹)', min_value=0., value=0., step=1.,
                                          disabled=not enabled, key='pre_exclusion_margin')
+                guard_points = max(int(edge), (int(sg_window)//2 if sg_enabled and blape_use_sg else 0)
+                                   + int(4*float(sigma)+.5) + 4)
+                st.caption(f'내부 경계 보호: 제외 구간의 양옆에서 각각 {guard_points:,} points를 추가로 생략합니다. '
+                           '여유 폭이 0이어도 적용되며, 실제 cm⁻¹ 폭은 입력 파수 간격에 따라 달라집니다. '
+                           '보호 폭은 max(Edge trim, SG 반창 + Gaussian 약 4σ + 4 points)입니다.')
             st.caption('Edge trim 후 남은 원본 파수·point 유지')
         a, b, c, d = st.columns([1.15, 1, 1, 1.7], vertical_alignment='bottom')
         use_final = a.checkbox('5 · Final 범위 추출', False, key='pre_use_final')
         lower = b.number_input('하한 (cm⁻¹)', value=400., step=1.,
                                disabled=not use_final, key='pre_final_lower')
-        upper = c.number_input('상한 (cm⁻¹)', value=1500., step=1.,
+        upper = c.number_input('상한 (cm⁻¹)', value=1700., step=1.,
                                disabled=not use_final, key='pre_final_upper')
         with d:
             left, right = st.columns(2)
@@ -475,7 +482,7 @@ def _settings():
             final_only = right.button('Final만 재추출', key='pre_final_only', width='stretch',
                 disabled=not (use_final and existing and existing.asls_result),
                 help='완료된 마지막 단계에서 범위를 추출합니다. 다른 단계 설정 변경은 전처리 실행으로 적용하세요.')
-        st.caption('Final: 양끝 포함 · 1 cm⁻¹ 간격 (400–1500 → 1,101 points). 외삽하거나 제외 구간을 연결하지 않습니다.')
+        st.caption('Final: 양끝 포함 · 1 cm⁻¹ 간격 (400–1700 → 제외 구간이 없으면 1,301 points). 외삽하거나 제외 구간을 연결하지 않습니다.')
     return dict(run=run, final_only=final_only, baseline_enabled=baseline_enabled, method=method, lam=lam, p=p, tol=tol,
                 niter=int(niter), anomaly=anomaly, window=int(window), threshold=threshold,
                 enabled=enabled, sigma=sigma, eps=eps, edge=int(edge), exclusions=exclusion_text,
@@ -670,6 +677,7 @@ def _file_status(path, version, loaded_hash, expected):
 
 def _deployment_banner():
     status = deployment_status()
+    st.caption(f'입력 화면 패치 · {UI_PATCH} · Final 400–1700 / Blank Baseline·Pearson·0.97·0.90')
     if status['ok']:
         st.success(f"적용 확인 · {INPUT_PATCH} · 실행 코드와 배포 파일 6개 일치")
     else:
@@ -708,6 +716,20 @@ def checkout_commit():
         return None
 
 
+def _result_tabs():
+    """Persist the selected result tab on Streamlit versions that support it.
+
+    Streamlit 1.52 has only frontend tab selection. Newer versions expose
+    key/on_change and can restore the selection across explicit script reruns.
+    Continue rendering every tab on every run so its widgets keep their state.
+    """
+    labels = ['처리 결과 확인', 'Blank-gate · 검토', 'CSV · ML 내보내기', '처리 기록']
+    parameters = inspect.signature(st.tabs).parameters
+    if 'key' in parameters and 'on_change' in parameters:
+        return st.tabs(labels, key='pre_result_tabs', on_change='rerun')
+    return st.tabs(labels)
+
+
 def render():
     _deployment_banner()
     if not compatible_input_files():
@@ -743,7 +765,7 @@ def render():
     if not stages:
         stages = ['Raw']
     format_names = {'single': 'Single', 'mapping': 'Mapping · 좌표 있음', 'matrix': '다중 spectrum · 좌표 없음'}
-    view, blank, export, log = st.tabs(['처리 결과 확인', 'Blank-gate · 검토', 'CSV · ML 내보내기', '처리 기록'])
+    view, blank, export, log = _result_tabs()
     with blank:
         blank_gate_ui.render(session)
     with view:

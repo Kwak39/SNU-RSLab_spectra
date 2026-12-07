@@ -89,9 +89,9 @@ def reference_bundle(records):
 
 @dataclass(frozen=True)
 class GateConfig:
-    stage: str = 'Raw'
+    stage: str = 'AsLS'
     metric: str = 'Pearson'
-    threshold: float = .98
+    threshold: float = .97
     min_overlap: float = .9
     min_points: int = 30
 

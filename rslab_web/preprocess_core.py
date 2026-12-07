@@ -81,7 +81,7 @@ class BLaPESettings:
 @dataclass(frozen=True)
 class FinalRangeSettings:
     lower: float = 400.0
-    upper: float = 1500.0
+    upper: float = 1700.0
     step: float = 1.0
 
 def bands_for(result, fi):

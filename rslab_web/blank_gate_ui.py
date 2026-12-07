@@ -138,10 +138,10 @@ def render(session):
     if state is None:
         session.blank_gate = state = dict(enabled=False, result=None, confirmed=set())
     state.setdefault('kept', set())
-    previous_enabled = state['enabled']
+    # Checkbox changes already rerun the script. An additional early rerun here
+    # aborts before the other result-tab containers are rebuilt, which can reset
+    # the browser's active tab to the first one on the initial enable action.
     state['enabled'] = st.checkbox('Blank-gate 사용', False, key='bg_enabled')
-    if state['enabled'] != previous_enabled:
-        st.rerun()
     references = reference_files()
     options = ['Raw']
     if session.asls_result['params'].enabled:
@@ -149,19 +149,27 @@ def render(session):
     if session.smoothing_result is not None:
         options.append('Smoothing')
     a, b, c, d = st.columns([1.2, 1, 1, 1])
-    stage = a.selectbox('비교 단계', options, key='bg_stage',
+    stage = a.selectbox('비교 단계', options, index=options.index('AsLS') if 'AsLS' in options else 0, key='bg_stage',
                         format_func=lambda value: 'Baseline' if value == 'AsLS' else value)
-    metric = b.selectbox('유사도', ['Pearson', 'Cosine'], key='bg_metric')
-    threshold = c.number_input('후보 기준 (0–1)', min_value=0., max_value=1., value=.98,
-                               step=.005, format='%.3f', key='bg_threshold')
+    metric = b.selectbox('유사도', ['Pearson', 'Cosine'], key='bg_metric',
+        help='Pearson: 각 spectrum의 평균을 뺀 뒤 모양을 비교합니다. 강도의 일정한 배율과 일정한 offset에 둔감합니다. '
+             'Cosine도 전체 세기의 양의 일정한 배율에는 불변이지만, 평균을 빼지 않아 배경 offset의 영향이 남습니다.')
+    threshold = c.number_input('후보 기준 (0–1)', min_value=0., max_value=1., value=.97,
+                               step=.005, format='%.3f', key='bg_threshold',
+        help='선택한 reference 중 가장 높은 유사도가 이 값 이상이면 blank 후보입니다. '
+             '낮추면 후보가 늘고 정상 spectrum도 포함될 수 있습니다. 후보는 직접 확정하기 전까지 제외하지 않습니다.')
     overlap = d.number_input('최소 범위 겹침', min_value=.1, max_value=1., value=.9,
-                              step=.05, key='bg_overlap')
+                              step=.05, key='bg_overlap',
+        help='입력 spectrum 전체 파수 폭 중 reference와 공통인 범위의 최소 비율입니다. '
+             '0.90이면 입력 파수 폭의 90% 이상 겹쳐야 비교하며, 부족하면 계산 불가로 둡니다. 유사도 점수와는 별개입니다.')
     cfg = gate.GateConfig(stage=stage, metric=metric, threshold=float(threshold), min_overlap=float(overlap))
     state['scan_key'] = gate.scan_key(session, references, cfg)
     st.caption('Raw는 원본 신호 모양을 비교합니다. Baseline/SG는 reference에도 동일한 적용 설정을 계산합니다. '
                '공통 측정 범위에서만 보간하며 외삽하지 않습니다. 최소 30 points가 필요합니다.')
-    st.caption('Pearson은 평균값을 뺀 모양, Cosine은 평균값을 유지한 모양을 비교합니다. '
-               '0.98은 시작값이며 검증된 blank 판정 기준이 아닙니다. '
+    st.caption('기본값: Baseline · Pearson · 후보 기준 0.97 · 최소 범위 겹침 0.90. Baseline OFF이면 Raw를 사용합니다. '
+               'Pearson은 평균값을 뺀 모양, Cosine은 평균값을 유지한 모양을 비교합니다. '
+               '둘 다 전체 강도 배율에 불변입니다. Pearson의 평균 제거는 기울어진 baseline 제거와 다릅니다. '
+               '0.97은 후보 검토 시작값이며 blank 확률 또는 검증된 판정 기준이 아닙니다. '
                '레이저·용매·기판 등 측정 조건이 맞는 reference를 선택하세요.')
     if not state['enabled']:
         st.info('Blank-gate OFF: blank 판정에 따른 제외는 적용하지 않습니다. 수동 지점 제외는 별도입니다.')
