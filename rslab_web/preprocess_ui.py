@@ -133,6 +133,11 @@ def _apply_sg_preview(window, order):
 def _smoothing_preview(session, settings, fi, pi):
     """Controls share the overview selection; preview only replaces its SG panel."""
     with st.expander('SG 파라미터 조절 · 같은 spectrum 미리보기'):
+        section_header('SG 미리보기',
+            '**Window**는 3 이상의 홀수 point 수이며 입력 길이 이하여야 합니다. '
+            '**Polynomial order**는 Window보다 작은 다항식 차수입니다.\n\n'
+            '미리보기는 아래 SG 패널만 바꿉니다. CSV·ML 및 다른 단계는 마지막 실행 결과를 사용합니다. '
+            '**이 SG 설정 적용 · 전처리**를 누르면 전체 데이터와 이후 활성 단계를 다시 계산합니다.')
         preview_on = st.checkbox('SG 미리보기 표시', False, key='sg_preview_enabled')
         a, b, c = st.columns([1, 1, 2], vertical_alignment='bottom')
         window = int(a.number_input('Window (points)', min_value=3, value=settings['sg_window'],
@@ -146,8 +151,6 @@ def _smoothing_preview(session, settings, fi, pi):
         st.caption(f'조절값: window={window}, n={order} · '
                    + (f'저장된 SG: window={current["params"].window_length}, n={current["params"].polyorder}'
                       if current else '저장된 SG 결과 없음'))
-        help_button('미리보기는 아래 SG 패널만 바꿉니다. CSV·ML 및 다른 단계는 마지막 실행 결과를 사용합니다. '
-                    '적용 버튼을 누르면 전체 데이터와 이후 활성 단계를 다시 계산합니다.')
         if not preview_on:
             return None
         try:
@@ -211,6 +214,10 @@ def _result_overview(session, settings):
     controls, plots = st.columns([1, 4], gap='medium') if item['kind'] != 'single' else (None, None)
     if controls is not None:
         with controls:
+            section_header('Mapping 지점',
+                '지점을 클릭하면 모든 처리 단계가 같은 spectrum으로 바뀝니다. '
+                '좌표가 없는 수정 매핑은 원본 열 순서의 번호표이며 실제 위치 지도는 아닙니다.\n\n'
+                '주황 테두리: 선택 · 파랑: 포함 · 빨강: 수동 제외 · 노랑: blank 후보 · 회색: 확정 blank')
             if item['coords'] is not None:
                 x, y = item['coords'][pi]
                 st.caption(f'실제 위치 x={x:g}, y={y:g} · Spectrum {pi+1}')
@@ -218,14 +225,11 @@ def _result_overview(session, settings):
             else:
                 first = (pi//100)*100+1
                 st.caption(f'원본 열 순서: {first}–{min(first+99,len(item["raw"]))} / {len(item["raw"])}')
-                help_button('좌표가 없는 수정 매핑은 원본 열 순서의 번호표로 표시합니다. 실제 위치 지도는 아닙니다.')
                 spec = index_spec(session, fi, pi)
             key = f'pre_map_{st.session_state.pre_point_generation}_{fi}_{pi}'
             st.vega_lite_chart(spec=spec, use_container_width=True, key=key,
                 selection_mode='mapping_pick',
                 on_select=lambda: _mapping_click(key, number_key, len(item['raw'])))
-            help_button('지점을 클릭하면 모든 단계가 같은 spectrum으로 바뀝니다. 주황 테두리: 선택 · 파랑: 포함 · '
-                        '빨강: 수동 제외 · 노랑: blank 후보 · 회색: 확정 blank')
         with plots:
             preview = _smoothing_preview(session, settings, fi, pi)
             _show_pipeline(session, fi, pi, preview)
@@ -384,13 +388,12 @@ def _exclusion_controls(session, fi, pi, key_prefix='pre'):
 
 def _input_files():
     store = st.session_state.pre_store
-    section_header('1 · 입력 파일', '파일 선택 후 목록에 추가하세요. 여러 폴더에서 반복 추가할 수 있습니다. '
-                   '원본은 현재 세션에서 직접 삭제할 때까지 유지됩니다. Single, Mapping과 수정 매핑을 자동 판별합니다.')
+    section_header('1 · 입력 파일', '파일 선택 후 **목록에 추가**를 누르세요. 여러 폴더에서 반복 추가할 수 있습니다. '
+                   '원본은 현재 세션에서 직접 삭제할 때까지 유지됩니다.\n\n'
+                   '2열 Single, 좌표가 있는 Mapping, 첫 열이 파수축인 다중 spectrum/수정 매핑을 함께 넣을 수 있습니다. '
+                   '상단 메타데이터는 고정된 줄 번호 대신 내용으로 구분하고, 인코딩·구분자·입력 형식은 자동 판별합니다.')
     uploaded = st.file_uploader('Single / Mapping / 다중 spectrum', type=['txt', 'csv', 'dat', 'tsv'],
-        accept_multiple_files=True, key=f'pre_upload_{st.session_state.pre_upload_generation}',
-        help='2열 single, 좌표가 있는 mapping, 첫 열이 파수축인 다중 spectrum을 함께 넣을 수 있습니다. '
-             '여러 폴더에서 선택 → 목록 추가를 반복하세요. 상단 메타데이터는 줄 수를 지정하지 않고 '
-             '내용으로 구분합니다. 인코딩·구분자·입력 형식을 자동 판별합니다.')
+        accept_multiple_files=True, key=f'pre_upload_{st.session_state.pre_upload_generation}')
     if st.button('목록에 추가', disabled=not uploaded, key='pre_add_files', width='stretch'):
         try:
             added, duplicates = store.add(file_pairs(uploaded))
@@ -405,6 +408,9 @@ def _input_files():
         st.success(st.session_state.pop('pre_notice'))
     st.caption(f'누적 {len(store.entries):,} files · {store.size / 1024**2:.1f} MiB')
     with st.expander('누적 파일 확인 · 삭제'):
+        section_header('목록 관리',
+            '선택 삭제·전체 삭제는 입력 목록에서 파일을 제거합니다. 결과만 비우기는 원본 목록을 유지합니다. '
+            '데이터는 현재 브라우저 세션에서 사용되므로 필요한 결과는 다운로드하세요.')
         remove_ids = st.multiselect('파일 목록', list(store.entries),
             format_func=lambda uid: store.entries[uid]['name'], key=f'pre_remove_{store.revision}')
         left, right = st.columns(2)
@@ -418,8 +424,6 @@ def _input_files():
         if st.button('결과만 비우기 · 입력 유지', key='pre_clear_results'):
             reset_session()
             st.rerun()
-        help_button('선택 삭제·전체 삭제는 입력 목록에서 파일을 제거합니다. 결과만 비우기는 원본 목록을 유지합니다. '
-                    '데이터는 현재 브라우저 세션에서 사용되므로 필요한 결과는 다운로드하세요.')
 
 
 def _settings():
@@ -428,65 +432,78 @@ def _settings():
         with files:
             _input_files()
         with baseline:
-            section_header('2 · Baseline correction', '전체 원본 파수 범위에서 배경을 보정합니다. AsLS 또는 arPLS를 선택하세요. '
-                           'Baseline OFF이면 이후 단계는 원본을 입력으로 사용합니다.')
+            section_header('2 · Baseline correction',
+                '전체 원본 파수 범위에서 배경을 보정합니다. AsLS 또는 arPLS를 선택하세요. '
+                'OFF이면 Baseline 단계는 원본을 그대로 전달하고, SG와 BLaPE는 각각의 사용 설정을 따릅니다.\n\n'
+                '- **λ**: 배경의 매끄러움. 클수록 더 완만한 배경을 추정합니다.\n'
+                '- **ρ (p)**: AsLS의 비대칭 가중치. 작은 값은 양의 피크 아래쪽 배경을 추정하도록 유도합니다.\n'
+                '- **Tolerance**: arPLS 수렴 기준. 작을수록 엄격하게 수렴을 확인합니다.\n'
+                '- **N of iterations**: 최대 반복 횟수.')
             baseline_enabled = st.checkbox('Baseline correction 사용', True, key='pre_baseline_enabled')
             method = st.radio('방법', ['AsLS', 'arPLS'], horizontal=True, key='pre_baseline_method', disabled=not baseline_enabled)
             a, b, c = st.columns(3)
             lam = a.number_input('λ', min_value=1., value=1e5,
-                format='%.5g', key=f'pre_lambda_{method}', disabled=not baseline_enabled,
-                help='Baseline의 매끄러움을 조절합니다. 값이 클수록 더 완만한 배경을 추정합니다.')
+                format='%.5g', key=f'pre_lambda_{method}', disabled=not baseline_enabled)
             if method == 'AsLS':
                 p = b.number_input('ρ (p)', min_value=.000001, max_value=.999999, value=.001,
-                                   format='%.6f', key='pre_asls_p', disabled=not baseline_enabled,
-                                   help='AsLS의 비대칭 가중치입니다. 작은 값은 양의 피크 아래쪽 배경을 추정하도록 유도합니다.')
+                                   format='%.6f', key='pre_asls_p', disabled=not baseline_enabled)
                 tol = .001
             else:
                 p = .001
                 tol = b.number_input('Tolerance', min_value=.0000001, value=.001,
-                                     format='%.5g', key='pre_arpls_tol', disabled=not baseline_enabled,
-                                     help='반복 계산의 수렴 기준입니다. 작을수록 더 엄격하게 수렴을 확인합니다.')
+                                     format='%.5g', key='pre_arpls_tol', disabled=not baseline_enabled)
             niter = c.number_input('N of iterations', min_value=1, value=50,
-                                  step=1, key=f'pre_iterations_{method}', disabled=not baseline_enabled,
-                                  help='Baseline 계산의 최대 반복 횟수입니다.')
+                                  step=1, key=f'pre_iterations_{method}', disabled=not baseline_enabled)
             st.caption('원본 전체 범위·point 유지')
             with st.expander('이상치 보정 (선택)'):
+                section_header('이상치 보정',
+                    '양의 spike 후보를 주변 중앙값으로 대체합니다. 좁고 강한 실제 피크도 바뀔 수 있습니다. '
+                    '기준: 주변 중앙값 + Threshold × 전체 표준편차. **Window**는 좌우 point 수, '
+                    '**Threshold**는 표준편차에 곱할 배수입니다.')
                 anomaly = st.checkbox('보정 사용', False, key='pre_anomaly', disabled=not baseline_enabled)
-                help_button('양의 spike 후보를 주변 중앙값으로 대체합니다. 좁고 강한 실제 피크도 바뀔 수 있습니다. '
-                            '기준: 주변 중앙값 + Threshold × 전체 표준편차. Window는 좌우 point 수입니다.')
                 a, b = st.columns(2)
                 window = a.number_input('Window', min_value=1, value=5, step=1,
                                         disabled=not anomaly, key='pre_anomaly_window')
                 threshold = b.number_input('Threshold', min_value=.01, value=2., step=.1,
                                             disabled=not anomaly, key='pre_anomaly_threshold')
-            section_header('3 · Smoothing · Savitzky–Golay', '주변 데이터에 다항식을 맞춰 잡음을 완화합니다. '
-                           '독립된 단계로 확인·저장·ML 전달할 수 있으며 원본 파수와 point 수를 유지합니다.')
+            section_header('3 · Smoothing · Savitzky–Golay',
+                '주변 데이터에 다항식을 맞춰 잡음을 완화합니다. 독립된 단계로 확인·저장·ML 전달할 수 있으며 '
+                '원본 파수와 point 수를 유지합니다.\n\n'
+                '- **Window (points)**: 입력 길이 이하인 3 이상의 홀수입니다.\n'
+                '- **Polynomial order (n)**: Window보다 작은 다항식 차수입니다.\n\n'
+                'SG를 켜는 것만으로 BLaPE 입력이 바뀌지는 않습니다. BLaPE에서 SG 입력 옵션을 별도로 켜세요.')
             sg_enabled = st.checkbox('Smoothing 사용', False, key='pre_sg_enabled')
             a, b = st.columns(2)
             sg_window = a.number_input('Window (points)', min_value=3, value=11, step=2,
-                disabled=not sg_enabled, key='pre_sg_window', help='3 이상의 홀수. 입력 구간의 point 수 이하여야 합니다.')
+                disabled=not sg_enabled, key='pre_sg_window')
             sg_order = b.number_input('Polynomial order (n)', min_value=0, value=3, step=1,
-                disabled=not sg_enabled, key='pre_sg_order', help='다항식 차수. Window보다 작아야 합니다.')
+                disabled=not sg_enabled, key='pre_sg_order')
 
         with blape:
-            section_header('4 · BLaPE', '기본 입력은 Baseline 결과이며 Baseline OFF이면 Raw입니다. '
-                           'SG 결과를 입력하려면 아래 옵션을 따로 켜세요. 패널의 표시 순서가 입력 연결을 뜻하지는 않습니다.')
+            section_header('4 · BLaPE',
+                '기본 입력은 Baseline 결과이며 Baseline OFF이면 Raw입니다. '
+                '**BLaPE 입력에 SG 결과 사용**을 켠 경우에만 별도로 계산된 SG 결과를 사용합니다. '
+                '패널의 표시 순서는 입력 연결을 뜻하지 않습니다.\n\n'
+                '- **σ (points)**: Gaussian smoothing의 표준편차로, cm⁻¹가 아닌 원본 point 단위입니다.\n'
+                '- **ε**: BLaPE 분모를 안정화하는 기준값의 비중입니다.\n'
+                '- **Edge trim**: 원본 양끝에서 생략할 point 수. 내부 제외 경계의 자동 보호 폭과는 별개입니다.')
             enabled = st.checkbox('BLaPE 실행', True, key='pre_use_blape')
             blape_use_sg = st.checkbox('BLaPE 입력에 SG 결과 사용', False,
-                disabled=not (enabled and sg_enabled), key='pre_blape_use_sg',
-                help='기본 입력은 Baseline 결과입니다. Baseline OFF이면 Raw를 사용합니다. '
-                     '이 옵션을 켜면 별도로 계산된 Smoothing 결과를 사용합니다.')
+                disabled=not (enabled and sg_enabled), key='pre_blape_use_sg')
             a, b, c = st.columns(3)
             sigma = a.number_input('σ (points)', min_value=.01, value=30., step=1.,
-                                   disabled=not enabled, key='pre_sigma',
-                                   help='Gaussian smoothing의 표준편차입니다. cm⁻¹가 아닌 원본 data point 단위입니다.')
+                                   disabled=not enabled, key='pre_sigma')
             eps = b.number_input('ε', min_value=.000001, value=.25, format='%.5g',
-                                 disabled=not enabled, key='pre_eps',
-                                 help='BLaPE 분모를 안정화하는 기준값의 비중입니다.')
+                                 disabled=not enabled, key='pre_eps')
             edge = c.number_input('Edge trim', min_value=0, value=10, step=1,
-                                  disabled=not enabled, key='pre_edge',
-                                  help='원본 스펙트럼 양끝에서 생략할 point 수입니다. 내부 제외 경계의 자동 보호 폭과 별개입니다.')
+                                  disabled=not enabled, key='pre_edge')
             with st.expander('제외 구간 (modified BLaPE)'):
+                section_header('제외 구간 설정',
+                    '**구간**은 하한,상한 쌍으로 입력하며 여러 구간은 세미콜론으로 구분합니다. '
+                    '예: 500,540; 950,1000. **여유 폭**은 각 제외 구간 양옆에 추가하는 cm⁻¹ 단위 폭입니다.\n\n'
+                    '내부 경계에는 자동 보호 폭도 추가됩니다. 여유 폭이 0이어도 적용되며 cm⁻¹ 폭은 원본 간격에 따라 달라집니다. '
+                    '보호 폭 = max(Edge trim, SG 윈도우 반경 + Gaussian 약 4σ + 4 points). '
+                    'SG 윈도우가 11이면 반경은 5 points이고, SG를 BLaPE 입력에 연결한 경우에만 더합니다.')
                 exclusion_text = st.text_input('구간: 500,540; 950,1000', '',
                                                disabled=not enabled, key='pre_exclusions')
                 margin = st.number_input('여유 폭 (cm⁻¹)', min_value=0., value=0., step=1.,
@@ -494,13 +511,14 @@ def _settings():
                 guard_points = max(int(edge), (int(sg_window)//2 if sg_enabled and blape_use_sg else 0)
                                    + int(4*float(sigma)+.5) + 4)
                 st.caption(f'내부 경계당 자동 보호: {guard_points:,} points')
-                help_button('제외 구간 양옆에는 자동 보호 폭이 추가됩니다. 여유 폭이 0이어도 적용되며 cm⁻¹ 폭은 원본 간격에 따라 달라집니다. '
-                            '보호 폭 = max(Edge trim, SG 윈도우 반경 + Gaussian 약 4σ + 4 points). '
-                            'SG 윈도우가 11이면 반경은 5 points이고, SG를 BLaPE 입력에 연결한 경우에만 더합니다.')
             st.caption('Edge trim 후 남은 원본 파수·point 유지')
+        section_header('5 · Final 범위 추출',
+            '완료된 마지막 단계의 유효 범위에서 1 cm⁻¹ 간격으로 보간합니다. '
+            '양끝을 포함하며 외삽하거나 제외 구간을 연결하지 않습니다.\n\n'
+            '**Final만 재추출**은 마지막 완료 결과에서 범위만 다시 추출합니다. '
+            '다른 처리 설정까지 바꿨다면 **전처리 실행**으로 적용하세요.')
         a, b, c, d = st.columns([1.15, 1, 1, 1.7], vertical_alignment='bottom')
-        use_final = a.checkbox('5 · Final 범위 추출', False, key='pre_use_final',
-            help='완료된 마지막 단계의 유효 범위에서 1 cm⁻¹ 간격으로 보간합니다. 양끝을 포함하며 외삽하거나 제외 구간을 연결하지 않습니다.')
+        use_final = a.checkbox('Final 사용', False, key='pre_use_final')
         lower = b.number_input('하한 (cm⁻¹)', value=400., step=1.,
                                disabled=not use_final, key='pre_final_lower')
         upper = c.number_input('상한 (cm⁻¹)', value=1700., step=1.,
@@ -510,8 +528,7 @@ def _settings():
             run = left.button('전처리 실행', type='primary', width='stretch', key='pre_run')
             existing = st.session_state.session
             final_only = right.button('Final만 재추출', key='pre_final_only', width='stretch',
-                disabled=not (use_final and existing and existing.asls_result),
-                help='완료된 마지막 단계에서 범위를 추출합니다. 다른 단계 설정 변경은 전처리 실행으로 적용하세요.')
+                disabled=not (use_final and existing and existing.asls_result))
         st.caption('Final 간격 1 cm⁻¹ · 기본 400–1700 cm⁻¹ / 제외 구간이 없으면 1,301 points')
     return dict(run=run, final_only=final_only, baseline_enabled=baseline_enabled, method=method, lam=lam, p=p, tol=tol,
                 niter=int(niter), anomaly=anomaly, window=int(window), threshold=threshold,
@@ -597,12 +614,12 @@ def _exports(session, stages):
     st.caption(f'전체 {total:,} · 확정 blank {len(gate.confirmed(session)):,} · 수동 제외 {len(session.excluded_pixels):,}')
     if not state.get('enabled'):
         st.caption('Blank-gate OFF. 제외 선택 시 수동 지점 제외만 적용합니다.')
+    section_header('내보내기 범위', '포함 범위와 처리 단계는 별개입니다. 원본 전체 CSV는 전체 포함 + Raw를 선택하세요. '
+                   'ML 공용 풀에는 마지막으로 보낸 결과가 들어가며 이전 전달 데이터에 누적 추가하지 않습니다.')
     a, b = st.columns(2)
     labels = {'exclude_confirmed': '확정 blank 제외 · 수동 제외 반영', 'all': '전체 포함 · blank/수동 제외도 모두 포함'}
     csv_policy = a.radio('CSV 포함 범위', list(labels), format_func=lambda key: labels[key], key='bg_csv_policy')
     ml_policy = b.radio('ML 포함 범위', list(labels), format_func=lambda key: labels[key], key='bg_ml_policy')
-    help_button('포함 범위와 처리 단계는 별개입니다. 원본 전체 CSV는 전체 포함 + Raw를 선택하세요. '
-                'ML 공용 풀에는 마지막으로 보낸 결과가 들어가며 이전 전달 데이터에 누적 추가하지 않습니다.')
     snapshots, policy_snapshots = {}, {}
     for role, policy in [('CSV', csv_policy), ('ML', ml_policy)]:
         try:

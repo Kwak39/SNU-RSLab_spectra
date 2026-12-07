@@ -8,21 +8,47 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 import streamlit as st
 
-APP_VERSION = '2.8.0'
+APP_VERSION = '2.8.1'
 LOADED_SOURCE_SHA256 = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
 
 
-def help_button(body):
-    """Opening help is a frontend popover, without a script rerun."""
-    with st.popover('?', help='도움말 열기', width='content'):
-        st.markdown(body)
+HELP_CSS = '''
+[class*="st-key-rslab_help_"] [data-testid="stPopoverButton"] {
+    width:30px !important; min-width:30px !important; max-width:30px !important;
+    height:30px !important; min-height:30px !important;
+    padding:0 !important; border-radius:50% !important;
+    flex:0 0 30px !important; opacity:0.85;
+}
+[class*="st-key-rslab_help_"] [data-testid="stPopoverButton"]:hover {opacity:1;}
+[class*="st-key-rslab_help_"] [data-testid="stPopoverButton"] > div {
+    margin-right:0 !important; gap:0 !important; justify-content:center;
+}
+[class*="st-key-rslab_help_"] [data-testid="stPopoverButton"] [data-testid="stIconMaterial"] {
+    display:none !important;
+}
+[class*="st-key-rslab_help_"] [data-testid="stPopoverButton"] p {
+    margin:0 !important; font-weight:600; font-size:15px; line-height:1;
+}
+'''
 
 
-def section_header(title, help_text):
-    title_column, help_column = st.columns([20, 1], vertical_alignment='center')
-    title_column.markdown(f'**{title}**')
-    with help_column:
-        help_button(help_text)
+def help_button(body, *, key=None):
+    """One clickable help control; explicit keys namespace repeated tool panels.
+
+    The fixed-width container keeps the question mark readable inside narrow
+    columns. Only this container's trigger is styled, leaving dialogs and
+    unrelated buttons untouched. Opening it does not rerun the script.
+    """
+    identity = hashlib.sha256(str(key if key is not None else body).encode()).hexdigest()[:16]
+    with st.container(key='rslab_help_' + identity, width=30):
+        with st.popover('?', width=30):
+            st.markdown(body)
+
+
+def section_header(title, help_text, *, key=None):
+    with st.container(horizontal=True, vertical_alignment='center', gap='small'):
+        st.markdown(f'**{title}**', width='content')
+        help_button(help_text, key=key)
 
 
 def cached_png(cache_name, token, builder, max_entries=2):

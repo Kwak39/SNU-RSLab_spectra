@@ -11,7 +11,7 @@ import pandas as pd
 import streamlit as st
 
 from .common import csv_bytes
-from .ui_helpers import section_header, help_button
+from .ui_helpers import section_header
 
 LOADED_SOURCE_SHA256 = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
 from .workflow import (apply_selection, assignment_packets, assignment_rows,
@@ -26,6 +26,10 @@ def _selection_rows(event):
 
 def _csv_settings(tool, pool, state, train_name):
     with st.expander('Labeling 설정 저장 · 불러오기'):
+        section_header('Labeling 설정',
+            'Labeling CSV에는 sample_id(식별자), set(배정), label(물질명)만 저장됩니다. '
+            '스펙트럼 값은 포함하지 않습니다. 다른 분류 탭의 Labeling을 복사할 수도 있습니다.',
+            key=f'{tool}_labeling_csv_help')
         left, right = st.columns(2)
         with left:
             snapshot = (tuple(pool.data.sample_ids),
@@ -62,8 +66,6 @@ def _csv_settings(tool, pool, state, train_name):
                     st.rerun()
                 except (ValueError, UnicodeError, csv.Error, AttributeError) as exc:
                     st.error(str(exc))
-        help_button('Labeling CSV에는 sample_id(식별자), set(배정), label(물질명)만 저장됩니다. '
-            '스펙트럼 값은 포함하지 않습니다. 다른 분류 탭의 Labeling을 복사할 수도 있습니다.')
 
 
 def render(tool, pool):
@@ -77,17 +79,17 @@ def render(tool, pool):
         clear_results(st.session_state, tool)
     state = st.session_state[state_key]
     section_header('1 · 배정할 데이터 선택', '아래 표 왼쪽 선택 칸에서 파일 또는 spectrum을 고르세요. '
-        'Ctrl/Shift로 여러 행을 선택할 수 있습니다. 파일 단위는 해당 파일의 모든 지점에 적용됩니다. '
-        '선택한 뒤 다음 단계에서 물질명과 배정 위치를 지정합니다.')
+        'Ctrl/Shift로 여러 행을 선택할 수 있습니다. 선택한 뒤 다음 단계에서 물질명과 배정 위치를 지정합니다.\n\n'
+        '- **선택 단위**: 같은 물질의 파일을 함께 배정하려면 파일, Mapping 지점별로 다르게 배정하려면 Spectrum을 선택하세요. 파일 선택은 해당 파일의 모든 지점에 적용됩니다.\n'
+        '- **배정 상태 필터**: 표에 표시할 데이터만 거릅니다. 필터만 바꿔서는 배정이 바뀌지 않습니다.\n'
+        '- **파일명 · 물질명 검색**: 파일명이나 기존 물질명의 일부로 검색합니다. 한 페이지는 최대 500행입니다.',
+        key=f'{tool}_selection_help')
     a, b, c, d = st.columns([1, 1, 2, .9])
-    unit = a.selectbox('선택 단위', ['파일', 'Spectrum'], key=f'{tool}_assign_unit',
-        help='같은 물질의 파일을 함께 배정하려면 파일, 매핑 지점별로 다르게 배정하려면 Spectrum을 선택하세요.')
+    unit = a.selectbox('선택 단위', ['파일', 'Spectrum'], key=f'{tool}_assign_unit')
     display_roles = ['전체', '미지정', train_name, 'TEST', '제외']
-    view_role = b.selectbox('배정 상태 필터', display_roles, key=f'{tool}_assign_filter',
-        help='현재 표에 표시할 데이터만 거릅니다. 필터를 바꾸는 것만으로 배정은 바뀌지 않습니다.')
+    view_role = b.selectbox('배정 상태 필터', display_roles, key=f'{tool}_assign_filter')
     role = 'TRAIN' if view_role == 'REFERENCE' else view_role
-    query = c.text_input('파일명 · 물질명 검색', '', key=f'{tool}_assign_query',
-        help='파일명이나 기존 물질명의 일부를 입력합니다. 검색 결과 전체 적용은 모든 페이지에 걸쳐 적용됩니다.')
+    query = c.text_input('파일명 · 물질명 검색', '', key=f'{tool}_assign_query')
     cache_token = (pool.signature, state['revision'], unit, role, query)
     cached = st.session_state.get(f'{tool}_assignment_rows_cache')
     if cached is None or cached[0] != cache_token:
@@ -111,15 +113,16 @@ def render(tool, pool):
     section_header('2 · 물질명 입력 후 배정',
         ('REFERENCE는 기준 스펙트럼, TEST는 분해할 시료입니다. ' if tool == 'nnls' else
          'TRAIN은 물질명이 알려진 학습 데이터, TEST는 예측할 데이터입니다. ')
-        + '물질명을 입력하고 아래 배정 버튼을 누르면 저장됩니다. 빈칸이면 기존 물질명을 유지합니다. '
-          'TEST 정답 물질명은 평가할 때만 필요하므로 비워 두어도 됩니다.')
+        + 'TEST 정답 물질명은 평가할 때만 필요하므로 비워 두어도 됩니다.\n\n'
+          '- **적용 범위**: 선택한 행은 현재 페이지에서 고른 행입니다. 검색 결과 전체는 다른 페이지를 포함한 모든 검색 결과에 적용합니다.\n'
+          '- **물질명 (Label)**: 적용 대상 전체에 같은 물질명을 지정합니다. 빈칸이면 기존 값을 유지합니다. 서로 다른 물질은 나누어 배정하거나 아래 개별 수정에서 편집하세요.\n'
+          '- **배정 버튼**: 물질명과 배정을 함께 저장합니다. 배정 해제는 기존 물질명을 유지하고 배정만 지웁니다.',
+        key=f'{tool}_assignment_help')
     a, b = st.columns([1, 2])
     scope = a.radio('적용 범위', ['선택한 행', '검색 결과 전체'], horizontal=True,
-                     key=f'{tool}_assign_scope',
-        help='선택한 행은 현재 페이지에서 고른 행입니다. 검색 결과 전체는 다른 페이지를 포함한 모든 검색 결과에 적용합니다.')
+                     key=f'{tool}_assign_scope')
     label = b.text_input('물질명 (Label)', '', placeholder='예: alizarin · 빈칸이면 기존 값 유지',
-                          key=f'{tool}_assign_label',
-        help='하나의 물질명을 적용 대상 전체에 지정합니다. 서로 다른 물질은 나누어 배정하거나 아래 개별 수정에서 편집하세요.')
+                          key=f'{tool}_assign_label')
     selected = _selection_rows(event)
     chosen_rows = rows if scope == '검색 결과 전체' else [visible[i] for i in selected if 0 <= i < len(visible)]
     indices = [i for row in chosen_rows for i in row['_indices']]
@@ -133,8 +136,7 @@ def render(tool, pool):
     for column, name, destination in [(a, 'REFERENCE로 배정' if tool == 'nnls' else 'TRAIN으로 배정', 'TRAIN'),
                                       (b, 'TEST로 배정', 'TEST'), (c, '배정 해제', '미지정')]:
         if column.button(name, key=f'{tool}_assign_{destination}',
-                disabled=not indices or (destination == 'TRAIN' and bool(missing_labels)), width='stretch',
-                help='물질명과 배정을 함께 저장합니다.' if destination != '미지정' else '배정만 해제하고 기존 물질명은 유지합니다.'):
+                disabled=not indices or (destination == 'TRAIN' and bool(missing_labels)), width='stretch'):
             try:
                 count = apply_selection(pool, state, indices, destination, '' if destination == '미지정' else label)
                 clear_results(st.session_state, tool)
@@ -168,7 +170,8 @@ def render(tool, pool):
     counts = Counter(state['roles'])
     section_header('3 · 배정 결과', '버튼으로 저장된 배정 현황입니다. '
         + ('REFERENCE는 기준 스펙트럼으로 사용됩니다. 아래에서 fitting을 실행하세요.' if tool == 'nnls' else
-           'TRAIN에는 모든 물질명이 필요합니다. 배정 후 아래에서 학습·예측을 실행하세요.'))
+           'TRAIN에는 모든 물질명이 필요합니다. 배정 후 아래에서 학습·예측을 실행하세요.'),
+        key=f'{tool}_assignment_result_help')
     st.caption(f'{train_name} {counts["TRAIN"]:,} · TEST {counts["TEST"]:,} · '
                f'미지정 {counts["미지정"]:,} · 제외 {counts["제외"]:,} spectra')
     summaries = Counter((label or '(Label 없음)', role) for label, role in zip(state['labels'], state['roles'])
@@ -185,7 +188,7 @@ def render(tool, pool):
     shared_files = ({pool.data.sources[i] for i, r in enumerate(state['roles']) if r == 'TRAIN'} &
                     {pool.data.sources[i] for i, r in enumerate(state['roles']) if r == 'TEST'})
     if shared_files:
+        section_header('평가 데이터 분할', '같은 매핑의 지점을 나누어 사용할 수 있습니다. 독립 시편에 대한 성능을 평가하려면 '
+            '서로 다른 시편 또는 측정 파일을 TRAIN과 TEST에 배정하세요.', key=f'{tool}_evaluation_split_help')
         st.caption(f'같은 파일의 {train_name}/TEST 분할: {len(shared_files)}개 파일')
-        help_button('같은 매핑의 지점을 나누어 사용할 수 있습니다. 독립 시편에 대한 성능을 평가하려면 '
-            '서로 다른 시편 또는 측정 파일을 TRAIN과 TEST에 배정하세요.')
     return train_packet, train_labels, test_packet, test_labels

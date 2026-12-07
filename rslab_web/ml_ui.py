@@ -19,7 +19,7 @@ from . import __version__, analysis, nnls_core, split_ui, svm_core, blank_gate_c
 from .common import (broken_line, content_hashes, csv_bytes, file_pairs, json_bytes,
                      load_files, signature, zip_bytes)
 from .workflow import clear_results, nnls_from_subset
-from .ui_helpers import section_header, help_button, cached_png
+from .ui_helpers import section_header, cached_png
 
 
 INPUT_PATCH = 'GATE-2.7.1'
@@ -112,29 +112,34 @@ def label_controls(tool, role, packet):
 
 def classifier_config(tool):
     if tool == 'svm':
+        section_header('SVM 파라미터',
+            '- **Kernel**: 분류 경계를 만드는 방식입니다. rbf는 스펙트럼 사이의 거리를 이용하는 비선형 커널, linear는 선형 경계입니다.\n'
+            '- **C**: 오분류·margin 위반의 벌점입니다. 클수록 학습 데이터에 엄격하며 기본값은 1입니다.\n'
+            '- **gamma**: RBF 등의 거리 민감도입니다. scale은 정규화 후 TRAIN의 분산을 반영하고, auto는 파수 변수 수의 역수입니다. 양수도 직접 입력할 수 있습니다.\n'
+            '- **Balanced class weights**: TRAIN이 적은 클래스의 경계 위반에 더 큰 가중치를 줍니다. gamma와 별개이며 데이터를 복제하지 않습니다.\n'
+            '- **정규화**: L2는 스펙트럼별 벡터 길이를 1로 맞춥니다. StandardScaler는 TRAIN의 파수별 평균·표준편차를 구하고 TEST에도 같은 변환을 적용합니다.\n'
+            '- **Class당 최대 학습 수**: 같은 Label의 TRAIN에서 최대 이 개수만 중복 없이 무작위 선택합니다. 0은 전체 사용이며 부족한 데이터를 늘리지는 않습니다.',
+            key=f'{tool}_parameters_help')
         a, b, c = st.columns(3)
         with a:
-            kernel = st.selectbox('Kernel', ['rbf', 'linear', 'poly', 'sigmoid'], key='svm_kernel',
-                help='분류 경계를 만드는 방식입니다. rbf는 스펙트럼 전체의 거리를 이용하는 비선형 커널, linear는 선형 경계입니다.')
-            C = st.number_input('C', min_value=.000001, value=1., format='%.6g', key='svm_C',
-                help='학습 데이터의 오분류·margin 위반에 대한 벌점입니다. 클수록 학습 데이터에 엄격하며, 기본값은 1입니다.')
+            kernel = st.selectbox('Kernel', ['rbf', 'linear', 'poly', 'sigmoid'], key='svm_kernel')
+            C = st.number_input('C', min_value=.000001, value=1., format='%.6g', key='svm_C')
         with b:
-            gamma = st.text_input('gamma', 'scale', key='svm_gamma', help='RBF 등의 거리 민감도입니다. scale은 정규화 후 학습 데이터의 분산을 반영하고, auto는 파수 변수 수의 역수입니다. 양수도 직접 입력할 수 있습니다.')
-            balanced = st.checkbox('Balanced class weights', True, key='svm_balanced',
-                help='학습 스펙트럼이 적은 클래스의 경계 위반에 더 큰 가중치를 줍니다. Gamma와 별개이며 데이터를 복제하지 않습니다.')
+            gamma = st.text_input('gamma', 'scale', key='svm_gamma')
+            balanced = st.checkbox('Balanced class weights', True, key='svm_balanced')
         with c:
-            norm = st.selectbox('정규화', ['L2', 'None', 'StandardScaler', 'L2 + StandardScaler'], key='svm_norm',
-                help='L2는 스펙트럼별 벡터 길이를 1로 맞춥니다. StandardScaler는 TRAIN의 파수별 평균·표준편차로 변환하며 TEST에도 같은 변환을 사용합니다.')
-            cap = st.number_input('Class당 최대 학습 수', min_value=0, value=500, step=100, key='svm_cap',
-                help='같은 Label의 TRAIN에서 최대 이 개수만 중복 없이 무작위 선택합니다. 0은 전체 사용이며 부족한 데이터를 늘리지는 않습니다.')
+            norm = st.selectbox('정규화', ['L2', 'None', 'StandardScaler', 'L2 + StandardScaler'], key='svm_norm')
+            cap = st.number_input('Class당 최대 학습 수', min_value=0, value=500, step=100, key='svm_cap')
         return dict(kernel=kernel, C=C, gamma=gamma.strip(), balanced=balanced,
                     normalization=norm, max_per_class=int(cap))
+    section_header('k-NN 파라미터',
+        '- **k**: 예측할 때 참고할 가까운 TRAIN 스펙트럼의 개수입니다.\n'
+        '- **정규화**: L2는 스펙트럼별 세기 배율을, z-score는 TRAIN의 파수별 척도 차이를 조정합니다. TEST에도 TRAIN에서 정한 변환을 적용합니다.',
+        key=f'{tool}_parameters_help')
     a, b = st.columns(2)
-    k = a.number_input('k', min_value=1, value=5, step=1, key='knn_k',
-        help='예측할 때 참고할 가까운 TRAIN 스펙트럼의 개수입니다.')
+    k = a.number_input('k', min_value=1, value=5, step=1, key='knn_k')
     norm = b.selectbox('정규화', ['L2 normalize', 'None', 'z-score per wavenumber',
-                               'L2 normalize + z-score'], key='knn_norm',
-        help='L2는 스펙트럼별 세기 배율을, z-score는 TRAIN의 파수별 척도 차이를 조정합니다.')
+                               'L2 normalize + z-score'], key='knn_norm')
     return dict(k=int(k), normalization=norm)
 
 
@@ -242,9 +247,13 @@ def _svm_prediction_overlay(result, row):
     if row is None:
         st.caption('스펙트럼 비교: 예측 결과표에서 한 행을 선택하세요.')
         return
+    section_header('선택 스펙트럼 비교',
+        '실제 학습에 사용된 Top-1 클래스 TRAIN의 평균과 비교합니다. '
+        'L2 표시는 각 TRAIN을 L2 정규화한 뒤 평균해 다시 정규화합니다. '
+        'Original은 원래 세기를 표시합니다. 이 선택은 비교 그림에만 적용되며 학습 모델과 예측값은 바뀌지 않습니다. '
+        'SVM 판정은 학습한 결정 경계에 기반하며, 이 평균은 시각적 확인용입니다.')
     normalization = st.radio('비교 그래프 정규화', ['L2', 'Original'], horizontal=True,
-        format_func=lambda value: 'L2 · 모양 비교' if value == 'L2' else '원래 세기', key='svm_overlay_norm',
-        help='이 선택은 비교 그림에만 적용됩니다. 학습 모델과 예측값은 바뀌지 않습니다.')
+        format_func=lambda value: 'L2 · 모양 비교' if value == 'L2' else '원래 세기', key='svm_overlay_norm')
     try:
         data = svm_overlay_data(result, row, normalization)
     except ValueError as exc:
@@ -253,9 +262,6 @@ def _svm_prediction_overlay(result, row):
     st.caption(f"선택 TEST: {data['sample_id']} · True: {data['true_label'] or '(미지정)'} · "
                f"Top-1: {data['top_class']} · score: {data['top_score']:.4f}")
     st.caption(f"Top-1 TRAIN 평균: {data['count']:,} spectra")
-    help_button('실제 학습에 사용된 Top-1 클래스 TRAIN의 평균과 비교합니다. '
-        'L2 표시는 각 TRAIN을 L2 정규화한 뒤 평균해 다시 정규화합니다. '
-        'SVM 판정은 학습한 결정 경계에 기반하며, 이 평균은 시각적 확인용입니다.')
     if data['zero']:
         st.warning('선택한 TEST는 0 spectrum입니다. 이 예측을 신뢰하지 마세요.')
     if 'prediction_view_id' not in result:
@@ -283,7 +289,7 @@ def classifier_results(tool, result):
     scores = result['scores']
     section_header('예측 결과', '정답 Label이 있으면 정확도와 confusion matrix를 함께 표시합니다. '
         'SVM 결과표의 한 행을 선택하면 TEST와 Top-1 클래스 학습 평균을 비교할 수 있습니다. '
-        '점수는 학습 클래스 사이의 추정값이며 농도나 성분 함량이 아닙니다.')
+        '점수는 학습 클래스 사이의 추정값이며 농도나 성분 함량이 아닙니다.', key=f'{tool}_prediction_help')
     if 'accuracy' in scores:
         st.caption(f'TEST {scores["test_count"]:,} · 정답 Label {scores["labeled_count"]:,} · '
             f'Accuracy {scores["accuracy"]:.3f} · Macro F1 {scores["macro_f1"]:.3f} · '
@@ -321,10 +327,12 @@ def classifier_results(tool, result):
 
 def _data_mode(tool, pool):
     options = ['전처리 데이터', 'CSV 직접 입력'] if pool is not None else ['CSV 직접 입력']
+    section_header('데이터 가져오기',
+        '- **전처리 데이터**: 입력파일 탭에서 ML로 보낸 공용 데이터를 배정합니다.\n'
+        '- **CSV 직접 입력**: TRAIN/REFERENCE와 TEST 파일을 따로 업로드합니다. 직접 입력 CSV에는 Blank-gate가 자동 적용되지 않습니다.',
+        key=f'{tool}_data_mode_help')
     mode = st.radio('데이터 가져오기', options, horizontal=True, key=tool + '_input_mode',
-        help='전처리 데이터: 입력파일 탭에서 ML로 보낸 공용 데이터를 배정합니다. '
-             'CSV 직접 입력: TRAIN/REFERENCE와 TEST 파일을 따로 업로드합니다. '
-             '직접 입력 CSV에는 Blank-gate가 자동 적용되지 않습니다.')
+        label_visibility='collapsed')
     if st.session_state.get(tool + '_last_input_mode') != mode:
         clear_results(st.session_state, tool)
         st.session_state[tool + '_last_input_mode'] = mode
@@ -357,7 +365,8 @@ def _model_bytes(bundle):
 def classifier(tool):
     title = 'SVM' if tool == 'svm' else 'k-NN'
     section_header(f'{title} 분류', 'TRAIN은 물질명이 알려진 학습 데이터, TEST는 예측할 데이터입니다. '
-        '두 데이터의 전처리와 파수축을 맞추세요. Labeling을 마친 뒤 모델을 학습하고 TEST 예측을 실행합니다.')
+        '두 데이터의 전처리와 파수축을 맞추세요. Labeling을 마친 뒤 모델을 학습하고 TEST 예측을 실행합니다.',
+        key=f'{tool}_overview_help')
     pool = st.session_state.get('ml_pool')
     pooled = _data_mode(tool, pool)
     if pooled and not _pool_ready(pool):
@@ -373,7 +382,8 @@ def classifier(tool):
             test_packet = inputs(tool, 'test', 'TEST CSV', svm_core.combine)
             test_labels = label_controls(tool, 'test', test_packet) if test_packet else None
     section_header('모델 학습 · TEST 예측', '학습 설정을 정하고 학습 버튼을 누른 뒤 TEST 예측을 실행하세요. '
-        '설정이나 TRAIN Label이 바뀌면 다시 학습해야 합니다. TEST 정답 Label은 평가할 때만 필요합니다.')
+        '설정이나 TRAIN Label이 바뀌면 다시 학습해야 합니다. TEST 정답 Label은 평가할 때만 필요합니다.',
+        key=f'{tool}_training_help')
     with st.expander(f'{title} 학습 설정'):
         config = classifier_config(tool)
     train_count = len(train_packet['data'].X) if train_packet else 0
@@ -504,14 +514,16 @@ def nnls():
     section_header('Reference fitting', '사용할 기준 스펙트럼과 설정을 선택하고 fitting을 실행하세요. '
         '재구성과 잔차를 함께 확인하면 기준 스펙트럼으로 설명되지 않는 부분을 볼 수 있습니다.')
     with st.expander('NNLS 설정 · 후보 reference', expanded=True):
+        section_header('Fitting 파라미터',
+            '- **α**: 희소성 정규화 강도입니다. 0은 일반 NNLS, 커질수록 적은 reference를 사용하는 방향으로 유도합니다.\n'
+            '- **Reference 구성**: Mapping을 파일별 평균 기준으로 쓸지, 각 지점을 별도 기준으로 쓸지 선택합니다. 자동은 Mapping만 파일별로 평균합니다.\n'
+            '- **동일 파수축만 허용**: 제외 구간이 있는 modified BLaPE에는 이 옵션을 사용하세요. 해제하면 연속된 축만 보간합니다.\n'
+            '- **후보 reference**: 이번 fitting에 사용할 기준 스펙트럼을 선택합니다.')
         a, b, c = st.columns([1, 2, 1.4])
         alpha = a.number_input('α (0=일반 NNLS)', min_value=0., value=.01, step=.005,
-                               format='%.5f', key='nnls_alpha',
-            help='희소성 정규화 강도입니다. 0은 일반 NNLS, 커질수록 적은 reference를 사용하는 방향으로 유도합니다.')
-        policy = b.selectbox('Reference 구성', ['자동 (mapping만 파일별 평균)', '파일별 평균', '각 spectrum'], key='nnls_policy',
-            help='매핑을 평균 기준 스펙트럼으로 쓸지, 각 지점을 별도 기준으로 쓸지 선택합니다.')
-        strict = c.checkbox('동일 파수축만 허용', True, key='nnls_strict',
-            help='제외 구간이 있는 modified BLaPE에는 이 옵션을 사용하세요. 해제하면 연속된 축만 보간합니다.')
+                               format='%.5f', key='nnls_alpha')
+        policy = b.selectbox('Reference 구성', ['자동 (mapping만 파일별 평균)', '파일별 평균', '각 spectrum'], key='nnls_policy')
+        strict = c.checkbox('동일 파수축만 허용', True, key='nnls_strict')
         selected = []
         if refs:
             try:
@@ -551,7 +563,7 @@ def nnls():
             lambda: _nnls_figure(result, index)), width='stretch')
     if result['similar_pairs']:
         with st.expander('유사한 reference 확인'):
-            help_button('Cosine > 0.98인 기준 스펙트럼 쌍입니다. 서로 비슷한 reference는 계수가 나뉠 수 있으므로 '
+            section_header('유사도 해석', 'Cosine > 0.98인 기준 스펙트럼 쌍입니다. 서로 비슷한 reference는 계수가 나뉠 수 있으므로 '
                 '기여율만으로 혼합 여부를 판단하지 말고 fitting과 잔차를 함께 확인하세요.')
             st.dataframe(pd.DataFrame(result['similar_pairs'], columns=['Reference A', 'Reference B', 'Cosine']), hide_index=True)
     st.download_button('NNLS 결과 ZIP 다운로드', data=lambda: _nnls_zip(result, index),

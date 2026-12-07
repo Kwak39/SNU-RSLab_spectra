@@ -15,7 +15,7 @@ import streamlit as st
 
 from . import blank_gate_core as gate
 from . import preprocess_core as core
-from .ui_helpers import section_header, help_button, cached_png
+from .ui_helpers import section_header, cached_png
 
 INPUT_PATCH = 'GATE-2.7.1'
 LOADED_SOURCE_SHA256 = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
@@ -24,14 +24,13 @@ LOADED_SOURCE_SHA256 = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
 def reference_files():
     folder = Path(__file__).resolve().parents[1]/'blank_references'
     with st.expander('Reference 폴더 · Label / 사용 선택', expanded=True):
-        help_button('**Reference 등록**\n\nblank_references 폴더의 TXT / CSV / DAT / TSV를 자동으로 찾습니다. '
+        section_header('Reference 등록', 'blank_references 폴더의 TXT / CSV / DAT / TSV를 자동으로 찾습니다. '
                     '파일명과 별개로 Label을 지정하고 사용할 항목을 체크하세요. 같은 Label을 여러 파일에 지정해도 됩니다. '
                     '수정 후 **Label · 사용 선택 적용**을 누르세요.\n\n'
-                    '적용은 현재 세션에 반영됩니다. 영구 저장하려면 Reference ZIP을 내려받아 '
+                    '추가 업로드와 설정 적용은 현재 세션에 반영됩니다. 영구 저장하려면 Reference ZIP을 내려받아 '
                     'blank_references의 spectrum 파일과 labels.json을 GitHub에 함께 올리세요.')
         uploads = st.file_uploader('이번 세션에 reference 추가 (선택)',
-            type=['txt', 'csv', 'dat', 'tsv'], accept_multiple_files=True, key='bg_catalog_uploads',
-            help='이번 브라우저 세션에만 추가합니다. 영구 등록 방법은 위 ? 도움말에서 확인하세요.')
+            type=['txt', 'csv', 'dat', 'tsv'], accept_multiple_files=True, key='bg_catalog_uploads')
         try:
             records = gate.discover_references(folder)
         except ValueError as exc:
@@ -141,7 +140,8 @@ def render(session):
         '**1** Reference를 선택하고 Label을 적용합니다. **2** 비교 조건을 정한 뒤 후보 검사를 누릅니다. '
         '**3** 비교 그래프를 보고 blank 여부를 확정합니다.\n\n'
         '높은 유사도는 후보 표시이며 자동 삭제가 아닙니다. Mapping은 각 point별로 비교합니다. '
-        '확정한 blank는 CSV·ML 내보내기에서 제외 정책을 선택했을 때 반영됩니다.')
+        'ON일 때 확정한 blank는 CSV·ML 내보내기의 제외 정책에 반영됩니다. '
+        'OFF이면 blank 확정에 따른 제외는 적용하지 않습니다. 수동 지점 제외는 별도입니다.')
     state = getattr(session, 'blank_gate', None)
     if state is None:
         session.blank_gate = state = dict(enabled=False, result=None, confirmed=set())
@@ -149,31 +149,33 @@ def render(session):
     # Checkbox changes already rerun the script. An additional early rerun here
     # aborts before the other result-tab containers are rebuilt, which can reset
     # the browser's active tab to the first one on the initial enable action.
-    state['enabled'] = st.checkbox('Blank-gate 사용', False, key='bg_enabled',
-        help='ON이면 후보 검토 결과를 내보내기에 적용할 수 있습니다. OFF이면 blank 확정에 따른 제외를 적용하지 않습니다.')
+    state['enabled'] = st.checkbox('Blank-gate 사용', False, key='bg_enabled')
     references = reference_files()
     options = ['Raw']
     if session.asls_result['params'].enabled:
         options.append('AsLS')
     if session.smoothing_result is not None:
         options.append('Smoothing')
+    section_header('비교 조건',
+        '- **비교 단계**: Raw는 원본, Baseline은 실행한 AsLS/arPLS, Smoothing은 SG 결과입니다. '
+        'Reference에도 같은 실행 설정을 적용합니다. Baseline OFF이면 Raw가 기본입니다.\n'
+        '- **유사도**: Pearson은 각 spectrum의 평균을 뺀 모양을 비교하므로 일정한 양의 세기 배율과 '
+        '상수 offset에 불변입니다. Cosine도 양의 일정한 배율에 불변이지만 평균을 빼지 않아 offset의 영향이 남습니다. '
+        '평균 제거는 기울어진 baseline 보정과는 다릅니다.\n'
+        '- **후보 기준**: 선택한 reference 중 가장 높은 유사도가 이 값 이상이면 blank 후보입니다. '
+        '낮추면 후보가 늘며, 직접 확정하기 전에는 제외하지 않습니다. 확률을 뜻하지 않습니다.\n'
+        '- **최소 범위 겹침**: 입력 spectrum 전체 파수 폭 중 reference와 공통인 범위의 최소 비율입니다. '
+        '0.90은 입력 범위의 90% 이상이 겹쳐야 한다는 뜻이며 유사도 점수와 별개입니다.\n\n'
+        '공통 측정 범위 안에서 reference를 보간하고 외삽하지 않습니다. 최소 30 points가 필요하며 '
+        '범위가 부족하거나 평탄한 신호는 계산 불가로 둡니다.')
     a, b, c, d = st.columns([1.2, 1, 1, 1])
     stage = a.selectbox('비교 단계', options, index=options.index('AsLS') if 'AsLS' in options else 0, key='bg_stage',
-                        format_func=lambda value: 'Baseline' if value == 'AsLS' else value,
-        help='Raw는 원본, Baseline은 실행한 AsLS/arPLS 결과, Smoothing은 SG 결과입니다. '
-             'Reference에도 같은 실행 설정을 적용합니다. Baseline OFF이면 Raw가 기본입니다. '
-             '공통 범위에서 reference를 보간하며, 외삽하지 않고 최소 30 points를 요구합니다.')
-    metric = b.selectbox('유사도', ['Pearson', 'Cosine'], key='bg_metric',
-        help='Pearson: 각 spectrum의 평균을 뺀 뒤 모양을 비교합니다. 강도의 일정한 배율과 일정한 offset에 둔감합니다. '
-             'Cosine도 전체 세기의 양의 일정한 배율에는 불변이지만, 평균을 빼지 않아 배경 offset의 영향이 남습니다.')
+                        format_func=lambda value: 'Baseline' if value == 'AsLS' else value)
+    metric = b.selectbox('유사도', ['Pearson', 'Cosine'], key='bg_metric')
     threshold = c.number_input('후보 기준 (0–1)', min_value=0., max_value=1., value=.97,
-                               step=.005, format='%.3f', key='bg_threshold',
-        help='선택한 reference 중 가장 높은 유사도가 이 값 이상이면 blank 후보입니다. '
-             '낮추면 후보가 늘고 정상 spectrum도 포함될 수 있습니다. 후보는 직접 확정하기 전까지 제외하지 않습니다.')
+                               step=.005, format='%.3f', key='bg_threshold')
     overlap = d.number_input('최소 범위 겹침', min_value=.1, max_value=1., value=.9,
-                              step=.05, key='bg_overlap',
-        help='입력 spectrum 전체 파수 폭 중 reference와 공통인 범위의 최소 비율입니다. '
-             '0.90이면 입력 파수 폭의 90% 이상 겹쳐야 비교하며, 부족하면 계산 불가로 둡니다. 유사도 점수와는 별개입니다.')
+                              step=.05, key='bg_overlap')
     cfg = gate.GateConfig(stage=stage, metric=metric, threshold=float(threshold), min_overlap=float(overlap))
     state['scan_key'] = gate.scan_key(session, references, cfg)
     if not state['enabled']:
@@ -201,12 +203,14 @@ def render(session):
     chosen = state['confirmed']
     kept = state['kept']
     unscorable = sum(row['score'] is None for row in result['records'])
+    section_header('검토 결과',
+        '표에서 선택한 항목 또는 후보 전체를 blank로 확정하고, 비교 그래프로 확인한 예외는 정상으로 복원하세요. '
+        '정상으로 복원한 항목은 이후 **후보 전체 blank 확정**에서도 보호합니다. '
+        '**검토 범위**는 표시할 항목만 거르며 확정 여부를 바꾸지 않습니다.')
     st.caption(f'전체 {len(result["records"]):,} · 후보 {len(candidates):,} · 확정 blank {len(chosen):,} · '
                f'유사도 계산 불가 {unscorable:,} (짧은 겹침·평탄한 신호 등)')
     a, b = st.columns([1, 2])
-    view = a.selectbox('검토 범위', ['후보', '전체', '확정 blank', '계산 불가'], key='bg_review_view',
-        help='후보는 자동 제외되지 않습니다. 선택 항목 또는 후보 전체를 확정한 뒤 예외를 복원할 수 있습니다. '
-             '정상으로 복원한 항목은 이후 후보 일괄 확정에서도 보호합니다.')
+    view = a.selectbox('검토 범위', ['후보', '전체', '확정 blank', '계산 불가'], key='bg_review_view')
     query = b.text_input('파일 / reference 검색', '', key='bg_query').casefold().strip()
     records = [row for row in result['records'] if
                (view == '전체' or view == '후보' and row['candidate'] or
