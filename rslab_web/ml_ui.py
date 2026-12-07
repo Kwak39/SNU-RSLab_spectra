@@ -20,6 +20,7 @@ from .common import (broken_line, content_hashes, csv_bytes, file_pairs, json_by
                      load_files, signature, zip_bytes)
 from .workflow import clear_results, nnls_from_subset
 from .ui_helpers import section_header, cached_png
+from . import svm_review
 
 
 INPUT_PATCH = 'GATE-2.7.1'
@@ -285,17 +286,106 @@ def _classification_figure(result):
     return fig
 
 
+def _svm_review_panel(result):
+    section_header('SVM · 보류 후보 검토',
+        '기준을 하나라도 충족하지 못하면 보류 후보로 둡니다. Mapping도 각 spectrum별로 검사합니다.\n\n'
+        '- **Top-1 확률**: 학습 클래스 중 최고 예측 확률의 하한입니다.\n'
+        '- **1·2위 차이**: 최고 확률에서 두 번째 확률을 뺀 값의 하한입니다. 작으면 두 클래스 사이에서 모호합니다.\n'
+        '- **Pearson**: 선택 시 Top-1 클래스의 실제 TRAIN을 L2 정규화해 평균한 곡선과 비교합니다. 완전 일치를 요구하지 않습니다.\n\n'
+        '초기값 0.80 / 0.15는 조절을 위한 시작값입니다. Pearson은 기본 OFF이며 켜면 초기값 0.80입니다. '
+        '학습에 없는 물질도 높은 확률을 받을 수 있습니다. 자동 통과는 실험자 확정과 구별됩니다. '
+        '확정할 근거가 없으면 보류로 남겨 다른 분석에 사용하세요. 기준을 바꿔도 수동 판단은 유지됩니다. '
+        '검토 OFF에서는 원래 SVM 예측을 사용하며, 수동 판단은 저장해 두되 적용하지 않습니다.', key='svm_review_help')
+    enabled = st.checkbox('SVM 보류 기준 사용', True, key='svm_review_enabled')
+    a, b, c, d = st.columns(4)
+    probability = a.number_input('Top-1 확률 하한', 0., 1., .80, .05, key='svm_review_probability')
+    gap = b.number_input('1·2위 확률 차이 하한', 0., 1., .15, .05, key='svm_review_gap')
+    use_pearson = c.checkbox('Pearson 기준도 적용', False, key='svm_review_use_pearson')
+    pearson = d.number_input('Pearson 하한', 0., 1., .80, .01,
+        disabled=not use_pearson, key='svm_review_pearson')
+    config = dict(enabled=enabled, probability=probability, gap=gap, use_pearson=use_pearson, pearson=pearson)
+    decisions = result.setdefault('review_decisions', {})
+    revision = result.setdefault('review_revision', 0)
+    view_id = result.setdefault('prediction_view_id', uuid.uuid4().hex)
+    rows = svm_review.review_rows(result, config, decisions)
+    held = sum(not row['final_label'] for row in rows)
+    confirmed = sum(row['review_status'] == '실험자 확정' for row in rows)
+    st.caption(f'전체 {len(rows):,} · 보류 {held:,} · 실험자 확정 {confirmed:,} · '
+               f'자동 통과 {sum(row["review_status"] == "자동 통과" for row in rows):,}')
+    view = st.selectbox('표시할 결과', ['보류', '전체', '실험자 확정', '자동 통과'], key='svm_review_filter')
+    indices = [i for i, row in enumerate(rows) if view == '전체' or
+        (view == '보류' and not row['final_label']) or row['review_status'] == view]
+    token = signature([(repr((view_id, config, revision, view)), b'')])[:16]
+    page = int(st.number_input('검토 페이지', min_value=1, max_value=max(1, (len(indices)+499)//500),
+        value=1, key='svm_review_page_'+token))
+    visible = indices[(page-1)*500:page*500]
+    if visible:
+        frame = pd.DataFrame([rows[i] for i in visible])
+        event = st.dataframe(frame, hide_index=True, width='stretch', height=min(310, 38+35*len(frame)),
+            column_config={'source':'파일', 'spectrum':'Spectrum / 지점', 'true_label':'정답 Label',
+                'svm_prediction':'원래 SVM 예측', 'top1_probability':'Top-1 확률',
+                'probability_gap':'1·2위 확률 차이', 'top1_train_pearson':'Top-1 TRAIN Pearson',
+                'review_candidate':'보류 후보', 'reason':'보류 사유', 'review_status':'검토 상태',
+                'final_label':'최종 물질 (빈칸=보류)'},
+            on_select='rerun', selection_mode='multi-row', key=f'svm_review_table_{token}_{page}')
+        selection = (event or {}).get('selection', {}).get('rows', [])
+        selected = [visible[i] for i in selection if 0 <= i < len(visible)]
+        current = st.selectbox('비교할 spectrum', visible,
+            index=visible.index(selected[0]) if selected else 0,
+            format_func=lambda i: f'{rows[i]["source"]} · {rows[i]["spectrum"]}',
+            key=f'svm_review_current_{token}_{page}_'+str(selected[:1]))
+        _svm_prediction_overlay(result, current)
+        a, b, c = st.columns([2, 1, 1])
+        classes = list(map(str, result['classes']))
+        chosen = a.selectbox('현재 spectrum의 확정 물질', classes,
+            index=classes.index(rows[current]['svm_prediction']), key=f'svm_review_label_{view_id}_{current}')
+        def apply(targets, label, top1=False):
+            for i in targets:
+                if label is None: decisions.pop(i, None)
+                else: decisions[i] = str(result['predicted'][i]) if top1 else label
+            result['review_revision'] += 1
+            st.rerun()
+        if b.button('현재 항목 확정', disabled=not enabled, key='svm_review_confirm'): apply([current], chosen)
+        if c.button('현재 항목 보류', disabled=not enabled, key='svm_review_hold'): apply([current], '')
+        with st.expander('다중선택 검토 · 판단 초기화'):
+            st.caption(f'현재 페이지 선택 {len(selected):,}개 · 일괄 확정은 각 항목의 원래 Top-1을 사용합니다.')
+            a, b, c = st.columns(3)
+            if a.button('선택 항목 Top-1 확정', disabled=not enabled or not selected, key='svm_review_bulk_confirm'):
+                apply(selected, '', top1=True)
+            if b.button('선택 항목 보류', disabled=not enabled or not selected, key='svm_review_bulk_hold'):
+                apply(selected, '')
+            if c.button('선택 판단 초기화', disabled=not enabled or not selected, key='svm_review_reset'):
+                apply(selected, None)
+    else:
+        st.caption('이 범위에 해당하는 spectrum이 없습니다. 전체 보기에서 다른 항목도 검토할 수 있습니다.')
+    snapshot = [dict(row) for row in rows]
+    st.download_button('검토 결과 + 보류·통과 스펙트럼 ZIP',
+        data=lambda cfg=dict(config), records=snapshot: svm_review.review_zip(result, cfg, records),
+        file_name='RSLab_SVM_review.zip', mime='application/zip', key='svm_review_download', on_click='ignore')
+    with st.expander('원래 SVM 예측 · 평가 · 다운로드'):
+        if result['matrix'] is not None:
+            st.image(cached_png('svm_matrix', view_id, lambda: _classification_figure(result)), width=600)
+        st.download_button('원래 예측 결과 ZIP', data=lambda: _classifier_zip(result),
+            file_name='RSLab_SVM_original_results.zip', key='svm_original_download', on_click='ignore')
+        for note in result['scores']['notes']: st.caption(note)
+
+
 def classifier_results(tool, result):
     scores = result['scores']
     section_header('예측 결과', '정답 Label이 있으면 정확도와 confusion matrix를 함께 표시합니다. '
         'SVM 결과표의 한 행을 선택하면 TEST와 Top-1 클래스 학습 평균을 비교할 수 있습니다. '
         '점수는 학습 클래스 사이의 추정값이며 농도나 성분 함량이 아닙니다.', key=f'{tool}_prediction_help')
+    if tool == 'svm':
+        st.caption('아래 Accuracy·F1은 보류·수동 확정 전 SVM 원래 예측의 평가입니다.')
     if 'accuracy' in scores:
         st.caption(f'TEST {scores["test_count"]:,} · 정답 Label {scores["labeled_count"]:,} · '
             f'Accuracy {scores["accuracy"]:.3f} · Macro F1 {scores["macro_f1"]:.3f} · '
             f'Top-2 {scores.get("top_2_accuracy", scores["accuracy"]):.3f}')
     else:
         st.caption(f'TEST {scores["test_count"]:,} · 정답 Label 없음: 예측만 표시')
+    if tool == 'svm':
+        _svm_review_panel(result)
+        return
     table, matrix = st.columns([1.8, 1])
     with table:
         if '_prediction_frame' not in result:

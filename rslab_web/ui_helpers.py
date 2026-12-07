@@ -8,7 +8,7 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 import streamlit as st
 
-APP_VERSION = '2.8.1'
+APP_VERSION = '2.8.2'
 LOADED_SOURCE_SHA256 = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
 
 

@@ -699,7 +699,7 @@ def deployment_status():
         return dict(ok=False, release=INPUT_PATCH, rows=[], error=f'배포 확인 파일을 읽을 수 없습니다: {exc}')
     rows = []
     package = sys.modules[__package__]
-    for module in (core, workflow, gate, blank_gate_ui, ml_ui, ml_ui.split_ui, ui_helpers, package):
+    for module in (core, workflow, gate, blank_gate_ui, ml_ui, ml_ui.split_ui, ml_ui.svm_review, ui_helpers, package):
         path = Path(module.__file__).resolve()
         rows.append(_file_status(path, getattr(module, 'INPUT_PATCH', ''),
                                  getattr(module, 'LOADED_SOURCE_SHA256', ''), expected))
