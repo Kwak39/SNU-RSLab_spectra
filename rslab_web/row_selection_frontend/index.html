@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <style>
+    :root { color-scheme:light; --background:#fff; --secondary:#f6f8fa; --text:#213b49; --accent:#167d8b; }
+    * {box-sizing:border-box;}
+    html,body {margin:0; padding:0; background:var(--background); color:var(--text); font:14px system-ui,sans-serif;}
+    #grid {overflow:auto; border:1px solid color-mix(in srgb,var(--text) 16%,transparent); border-radius:8px;}
+    table {width:100%; border-collapse:separate; border-spacing:0; table-layout:fixed;}
+    thead {position:sticky; top:0; z-index:1;}
+    th {background:var(--secondary); font-weight:500; text-align:left;}
+    th,td {height:35px; padding:6px 10px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+      border-bottom:1px solid color-mix(in srgb,var(--text) 10%,transparent);}
+    th:first-child,td:first-child {width:36px; padding:6px 8px; text-align:center;}
+    th:nth-child(2) {width:48%;}
+    tbody tr {cursor:pointer; transition:background-color .08s; outline-offset:-2px;}
+    tbody tr:hover {background:color-mix(in srgb,var(--accent) 6%,var(--background));}
+    tbody tr[aria-selected="true"] {background:color-mix(in srgb,var(--accent) 12%,var(--background));}
+    tbody tr:focus-visible {outline:2px solid var(--accent);}
+    input[type="checkbox"] {width:16px; height:16px; margin:0; vertical-align:middle; accent-color:var(--accent); cursor:pointer;}
+    .file-cell {font-weight:450;}
+    tr:hover .file-cell {text-decoration:underline; text-underline-offset:3px;}
+    .empty {height:68px; text-align:center; color:color-mix(in srgb,var(--text) 65%,transparent);}
+    @media (prefers-reduced-motion:reduce) {tbody tr {transition:none;}}
+  </style>
+</head>
+<body><div id="grid"><table aria-label="ML 배정할 데이터 선택" role="grid" aria-multiselectable="true"><thead></thead><tbody></tbody></table></div><script src="selection.js"></script></body>
+</html>

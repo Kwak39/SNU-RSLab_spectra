@@ -1,23 +1,31 @@
 {
   "release": "GATE-2.7.1",
-  "built_at_utc": "2026-12-07T06:37:38+00:00",
+  "built_at_utc": "2026-12-07T07:04:37+00:00",
   "sha256": {
     "preprocess_core.py": "a2b1e647f3fa8e99529d1b108dc7097eb9e84efc1c4a5319b7941f92414c2cf9",
-    "preprocess_ui.py": "f820a732ee8c84ea7cac3a27e7eb8dbdca8b81d30d91579d3550388b4cf570c0",
+    "preprocess_ui.py": "64390bb3e81ce76640c9acd711365f412d712f15640fc3656d029479b60151d5",
     "workflow.py": "dd1dcab53922428125f52a089e6727b49ff3a4d48b7c66c76c853e8b95af90c6",
-    "ml_ui.py": "ef0a7bcc852396a975780fb7adaa553c720645b60cacfb61282a88b1b9f0c11b",
+    "ml_ui.py": "10c6669825fe07ba5122ece870edc24ba6064d744f12386af1cb7a90597a2f92",
     "blank_gate_core.py": "fb985ec374e2bd7dfb53b7af8c4a0509afd62995d5e86874ecd13faa059de094",
     "blank_gate_ui.py": "0aed81ce72167477f1c646103d8c33e29c5683ef7e6a3602e826c4503264da43",
-    "split_ui.py": "6adb1b6f8130999ecb5d001eb8b53830f816cae50ecc2581f30c6e7b8fc6a167",
-    "ui_helpers.py": "058bc8e7df211068069497343332bccfb7044f67b2f9e48351282cbfe4b33bb3",
-    "__init__.py": "b2e58d0b4e5c8b966a0bf5a1dcc78d999dc3e94ca61f949c1a2cce9804776c6a",
-    "svm_review.py": "018a5723e1f4942e64d03b32dc67d834de66f6a2185a661536880dbeaca66a42"
+    "split_ui.py": "af21df7cbc7ec2c9a2a5b66547320d6b9cb79098a0bd40f68072d84fbeff08c4",
+    "ui_helpers.py": "858cec06704aa6e46a1fbc4900a32ff22bfa44c7f50af9cfe5db461e340360c7",
+    "__init__.py": "c9ed8a7cc23ea1da3a19145f27e643ce93f9414e1349b44454b20e8cbf0d1c41",
+    "svm_review.py": "018a5723e1f4942e64d03b32dc67d834de66f6a2185a661536880dbeaca66a42",
+    "pipeline_status.py": "7b972a150703a85566a7e68db08f4a949d509c99bfb2e117919d40cb175389f4",
+    "row_selection.py": "3881d73af414c0d25e7a34583c231197ae27faff41cb1dbe61dc89e11e6ce6bb"
   },
   "features": {
     "svm_prediction_overlay": "SVM-VIEW-2.7.2",
     "input_ui_defaults": "2.8.0",
     "contextual_help": "2.8.1",
-    "svm_review": "2.8.2"
+    "svm_review": "2.8.2",
+    "pipeline_status": "2.8.3",
+    "filename_selection": "2.8.3"
   },
-  "app_version": "2.8.2"
+  "app_version": "2.8.3",
+  "assets": {
+    "row_selection_frontend/index.html": "0e5bed0b4305f860965cdd08efc37719696f5f227848db116d5471f981d88788",
+    "row_selection_frontend/selection.js": "41a0a113096ed6a462445fc8e2aa4dd8c7e93403e866c1732ddc5c1a257def8c"
+  }
 }

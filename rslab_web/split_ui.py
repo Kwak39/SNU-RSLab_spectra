@@ -12,6 +12,7 @@ import streamlit as st
 
 from .common import csv_bytes
 from .ui_helpers import section_header
+from .row_selection import selection_table
 
 LOADED_SOURCE_SHA256 = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
 from .workflow import (apply_selection, assignment_packets, assignment_rows,
@@ -78,8 +79,9 @@ def render(tool, pool):
         st.session_state[state_key] = new_assignments(pool)
         clear_results(st.session_state, tool)
     state = st.session_state[state_key]
-    section_header('1 · 배정할 데이터 선택', '아래 표 왼쪽 선택 칸에서 파일 또는 spectrum을 고르세요. '
-        'Ctrl/Shift로 여러 행을 선택할 수 있습니다. 선택한 뒤 다음 단계에서 물질명과 배정 위치를 지정합니다.\n\n'
+    section_header('1 · 배정할 데이터 선택', '체크박스 또는 파일명·행을 클릭해 선택하거나 해제하세요. '
+        '클릭을 반복하면 여러 행이 유지되며 Ctrl/Command 클릭도 같습니다. Shift 클릭은 연속 범위를 선택합니다. '
+        '선택한 뒤 다음 단계에서 물질명과 배정 위치를 지정합니다.\n\n'
         '- **선택 단위**: 같은 물질의 파일을 함께 배정하려면 파일, Mapping 지점별로 다르게 배정하려면 Spectrum을 선택하세요. 파일 선택은 해당 파일의 모든 지점에 적용됩니다.\n'
         '- **배정 상태 필터**: 표에 표시할 데이터만 거릅니다. 필터만 바꿔서는 배정이 바뀌지 않습니다.\n'
         '- **파일명 · 물질명 검색**: 파일명이나 기존 물질명의 일부로 검색합니다. 한 페이지는 최대 500행입니다.',
@@ -105,10 +107,10 @@ def render(tool, pool):
     columns = ['file', 'spectra', 'set', 'label'] if unit == '파일' else ['file', 'spectrum', 'set', 'label']
     frame = pd.DataFrame([{name: row[name] for name in columns} for row in visible], columns=columns)
     frame['set'] = frame['set'].replace({'TRAIN': train_name})
-    event = st.dataframe(frame, hide_index=True, width='stretch', height=min(285, 38+35*max(1, len(frame))),
+    event = selection_table(frame, height=min(285, 38+35*max(1, len(frame))),
         column_config={'file': '파일', 'spectra': 'Spectrum 수', 'spectrum': 'Spectrum',
                        'set': '현재 배정', 'label': '물질명 (Label)'},
-        selection_mode='multi-row', on_select='rerun', key=f'{tool}_assign_table_{token}_{page}')
+        key=f'{tool}_assign_table_{token}_{page}')
     st.caption(f'검색 결과 {len(rows):,} {unit} · {page}/{pages} 페이지')
     section_header('2 · 물질명 입력 후 배정',
         ('REFERENCE는 기준 스펙트럼, TEST는 분해할 시료입니다. ' if tool == 'nnls' else

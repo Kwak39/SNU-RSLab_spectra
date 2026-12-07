@@ -19,7 +19,7 @@ import streamlit as st
 from . import preprocess_core as core
 from . import workflow
 from . import blank_gate_core as gate, blank_gate_ui, ml_ui
-from . import ui_helpers
+from . import ui_helpers, pipeline_status, row_selection
 from .ui_helpers import APP_VERSION, cached_png, section_header, help_button
 from .common import file_pairs
 from .workflow import UploadStore, clear_ml, clear_results, make_pool
@@ -693,13 +693,15 @@ def deployment_status():
     try:
         manifest = json.loads((folder / 'build_manifest.json').read_text(encoding='utf-8'))
         expected = manifest['sha256']
-        if not isinstance(expected, dict):
+        assets = manifest.get('assets', {})
+        if not isinstance(expected, dict) or not isinstance(assets, dict):
             raise ValueError('Invalid sha256 record')
     except (OSError, ValueError, KeyError, TypeError) as exc:
         return dict(ok=False, release=INPUT_PATCH, rows=[], error=f'배포 확인 파일을 읽을 수 없습니다: {exc}')
     rows = []
     package = sys.modules[__package__]
-    for module in (core, workflow, gate, blank_gate_ui, ml_ui, ml_ui.split_ui, ml_ui.svm_review, ui_helpers, package):
+    for module in (core, workflow, gate, blank_gate_ui, ml_ui, ml_ui.split_ui, ml_ui.svm_review,
+                   ui_helpers, pipeline_status, row_selection, package):
         path = Path(module.__file__).resolve()
         rows.append(_file_status(path, getattr(module, 'INPUT_PATCH', ''),
                                  getattr(module, 'LOADED_SOURCE_SHA256', ''), expected))
@@ -707,6 +709,14 @@ def deployment_status():
     checked = {row['파일'] for row in rows}
     for name in sorted(set(expected)-checked):
         rows.append(_file_status(folder / name, '', '', expected))
+    loaded_assets = row_selection.LOADED_ASSET_SHA256
+    for name in sorted(set(assets) | set(loaded_assets)):
+        if name not in loaded_assets:
+            rows.append({'파일': name, '일치': False})
+            continue
+        row = _file_status(folder / name, '', loaded_assets[name], {Path(name).name: assets.get(name, '')})
+        row['파일'] = name
+        rows.append(row)
     ok = (manifest.get('release') == INPUT_PATCH and compatible_input_files()
           and manifest.get('app_version') == APP_VERSION
           and all(row['일치'] for row in rows))

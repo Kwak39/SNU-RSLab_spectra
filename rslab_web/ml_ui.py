@@ -310,6 +310,8 @@ def _svm_review_panel(result):
     rows = svm_review.review_rows(result, config, decisions)
     held = sum(not row['final_label'] for row in rows)
     confirmed = sum(row['review_status'] == '실험자 확정' for row in rows)
+    result['_pipeline_review_summary'] = dict(config=dict(config), revision=revision,
+                                             held=held, confirmed=confirmed)
     st.caption(f'전체 {len(rows):,} · 보류 {held:,} · 실험자 확정 {confirmed:,} · '
                f'자동 통과 {sum(row["review_status"] == "자동 통과" for row in rows):,}')
     view = st.selectbox('표시할 결과', ['보류', '전체', '실험자 확정', '자동 통과'], key='svm_review_filter')
@@ -452,6 +454,32 @@ def _model_bytes(bundle):
     return stream.getvalue()
 
 
+def _pipeline_context(tool, pooled, pool, train, test, labels, config, blocked=False):
+    """Small provenance for the sidebar; spectral arrays never enter this record."""
+    assignments = st.session_state.get(tool + '_pool_assignments', {})
+    revision = assignments.get('revision') if pooled and assignments.get('pool_signature') == pool.signature else None
+    def count(packet):
+        if packet is None:
+            return 0
+        data = packet['data']
+        return len(data) if isinstance(data, list) else len(data.X)
+    if train is None:
+        training_labels = {}
+    elif isinstance(train['data'], list):
+        # NNLS names carry user labels; changing them changes reference identity.
+        training_labels = {str(i): (s.name, s.source) for i, s in enumerate(train['data'])}
+    else:
+        training_labels = dict(zip(train['data'].sample_ids, labels['labels']))
+    context = dict(input_mode='전처리 데이터' if pooled else 'CSV 직접 입력',
+        pool_signature=pool.signature if pooled else None, assignment_revision=revision,
+        train_signature=train['signature'] if train else None,
+        test_signature=test['signature'] if test else None,
+        train_count=count(train), test_count=count(test), train_labels=training_labels,
+        config=dict(config), blocked=bool(blocked))
+    st.session_state[tool + '_pipeline_context'] = context
+    return context
+
+
 def classifier(tool):
     title = 'SVM' if tool == 'svm' else 'k-NN'
     section_header(f'{title} 분류', 'TRAIN은 물질명이 알려진 학습 데이터, TEST는 예측할 데이터입니다. '
@@ -460,6 +488,7 @@ def classifier(tool):
     pool = st.session_state.get('ml_pool')
     pooled = _data_mode(tool, pool)
     if pooled and not _pool_ready(pool):
+        _pipeline_context(tool, pooled, pool, None, None, None, {}, blocked=True)
         return
     if pooled:
         train_packet, train_labels, test_packet, test_labels = split_ui.render(tool, pool)
@@ -476,6 +505,7 @@ def classifier(tool):
         key=f'{tool}_training_help')
     with st.expander(f'{title} 학습 설정'):
         config = classifier_config(tool)
+    context = _pipeline_context(tool, pooled, pool, train_packet, test_packet, train_labels, config)
     train_count = len(train_packet['data'].X) if train_packet else 0
     test_count = len(test_packet['data'].X) if test_packet else 0
     st.caption(f'TRAIN {train_count:,} / TEST {test_count:,}')
@@ -511,6 +541,7 @@ def classifier(tool):
             if tool == 'svm' and 'comparison_templates' in bundle:
                 result['comparison_templates'] = bundle['comparison_templates']
             result['prediction_view_id'] = uuid.uuid4().hex
+            result['pipeline_snapshot'] = dict(context, model_created=bundle['metadata'].get('created'))
             st.session_state[tool + '_result'] = result
         except Exception as exc:
             clear_results(st.session_state, tool)
@@ -589,8 +620,10 @@ def nnls():
     section_header('Sparse NNLS 분석', 'REFERENCE는 기준 스펙트럼, TEST는 분해할 시료입니다. '
         'REFERENCE의 비음수 조합으로 TEST를 설명합니다. 계수와 기여율은 농도나 검출 확률을 직접 의미하지 않습니다.')
     pool = st.session_state.get('ml_pool')
-    if _data_mode('nnls', pool):
+    pooled = _data_mode('nnls', pool)
+    if pooled:
         if not _pool_ready(pool):
+            _pipeline_context('nnls', pooled, pool, None, None, None, {}, blocked=True)
             return
         ref_rows, ref_labels, test_rows, _ = split_ui.render('nnls', pool)
         refs = _labeled_refs(nnls_from_subset(pool, ref_rows), ref_labels['labels'])
@@ -624,11 +657,14 @@ def nnls():
                 st.error(str(exc))
         if not strict:
             st.caption('파수축 보간 모드')
+    context = _pipeline_context('nnls', pooled, pool, refs, tests, None,
+        dict(alpha=float(alpha), policy=policy, strict_axis=bool(strict), selected=list(selected)))
     if st.button('NNLS fitting 실행', type='primary', disabled=refs is None or tests is None or not selected, key='nnls_fit'):
         try:
             with st.spinner('Reference fitting 중…'):
                 result = analysis.fit_nnls(refs['data'], tests['data'], float(alpha), policy, selected, strict)
             result['prediction_view_id'] = uuid.uuid4().hex
+            result['pipeline_snapshot'] = dict(context)
             st.session_state.nnls_result = result
         except Exception as exc:
             clear_results(st.session_state, 'nnls')
