@@ -19,6 +19,7 @@ from . import __version__, analysis, nnls_core, split_ui, svm_core, blank_gate_c
 from .common import (broken_line, content_hashes, csv_bytes, file_pairs, json_bytes,
                      load_files, signature, zip_bytes)
 from .workflow import clear_results, nnls_from_subset
+from .ui_helpers import section_header, help_button, cached_png
 
 
 INPUT_PATCH = 'GATE-2.7.1'
@@ -61,11 +62,14 @@ def label_controls(tool, role, packet):
         st.session_state[state_key] = dict(labels=[''] * len(data.X), groups=list(data.groups), revision=0)
     state = st.session_state[state_key]
     with st.expander('TRAIN Label (필수)' if role == 'train' else 'TEST 정답 Label (선택)', expanded=role == 'train'):
-        sizes = Counter(data.sources)
-        rows = []
-        for name, count in sizes.items():
-            labels = {state['labels'][i] for i, source in enumerate(data.sources) if source == name}
-            rows.append(dict(file=name, spectra=count, label=next(iter(labels)) if len(labels) == 1 else ''))
+        by_source = {}
+        for source, label in zip(data.sources, state['labels']):
+            entry = by_source.setdefault(source, dict(count=0, labels=set()))
+            entry['count'] += 1
+            entry['labels'].add(label)
+        rows = [dict(file=name, spectra=entry['count'],
+                     label=next(iter(entry['labels'])) if len(entry['labels']) == 1 else '')
+                for name, entry in by_source.items()]
         table = st.data_editor(pd.DataFrame(rows), hide_index=True, width='stretch', height=min(200, 38+35*len(rows)),
             disabled=['file', 'spectra'], column_config={'file': '파일', 'spectra': 'Spectrum 수', 'label': 'Label'},
             key=f'{key}_files_{state["revision"]}')
@@ -87,7 +91,8 @@ def label_controls(tool, role, packet):
                 state['revision'] += 1
                 clear_results(st.session_state, tool)
                 st.rerun()
-            st.download_button('Labeling CSV 저장', csv_bytes(['sample_id', 'label'], zip(data.sample_ids, state['labels'])),
+            ids_snapshot, labels_snapshot = tuple(data.sample_ids), tuple(state['labels'])
+            st.download_button('Labeling CSV 저장', data=lambda ids=ids_snapshot, labels=labels_snapshot: csv_bytes(['sample_id', 'label'], zip(ids, labels)),
                 file_name=f'{tool}_{role}_labeling.csv', mime='text/csv', on_click='ignore', key=key + '_csv')
             uploaded = st.file_uploader('Labeling CSV', type=['csv'], key=key + '_csv_upload')
             if st.button('Labeling 불러오기', disabled=uploaded is None, key=key + '_csv_apply'):
@@ -109,20 +114,27 @@ def classifier_config(tool):
     if tool == 'svm':
         a, b, c = st.columns(3)
         with a:
-            kernel = st.selectbox('Kernel', ['rbf', 'linear', 'poly', 'sigmoid'], key='svm_kernel')
-            C = st.number_input('C', min_value=.000001, value=10., format='%.6g', key='svm_C')
+            kernel = st.selectbox('Kernel', ['rbf', 'linear', 'poly', 'sigmoid'], key='svm_kernel',
+                help='분류 경계를 만드는 방식입니다. rbf는 스펙트럼 전체의 거리를 이용하는 비선형 커널, linear는 선형 경계입니다.')
+            C = st.number_input('C', min_value=.000001, value=1., format='%.6g', key='svm_C',
+                help='학습 데이터의 오분류·margin 위반에 대한 벌점입니다. 클수록 학습 데이터에 엄격하며, 기본값은 1입니다.')
         with b:
-            gamma = st.text_input('gamma', 'scale', key='svm_gamma', help='scale / auto / 양수')
-            balanced = st.checkbox('Balanced class weights', True, key='svm_balanced')
+            gamma = st.text_input('gamma', 'scale', key='svm_gamma', help='RBF 등의 거리 민감도입니다. scale은 정규화 후 학습 데이터의 분산을 반영하고, auto는 파수 변수 수의 역수입니다. 양수도 직접 입력할 수 있습니다.')
+            balanced = st.checkbox('Balanced class weights', True, key='svm_balanced',
+                help='학습 스펙트럼이 적은 클래스의 경계 위반에 더 큰 가중치를 줍니다. Gamma와 별개이며 데이터를 복제하지 않습니다.')
         with c:
-            norm = st.selectbox('정규화', ['L2', 'None', 'StandardScaler', 'L2 + StandardScaler'], key='svm_norm')
-            cap = st.number_input('Class당 학습 수 (0=전체)', min_value=0, value=500, step=100, key='svm_cap')
+            norm = st.selectbox('정규화', ['L2', 'None', 'StandardScaler', 'L2 + StandardScaler'], key='svm_norm',
+                help='L2는 스펙트럼별 벡터 길이를 1로 맞춥니다. StandardScaler는 TRAIN의 파수별 평균·표준편차로 변환하며 TEST에도 같은 변환을 사용합니다.')
+            cap = st.number_input('Class당 최대 학습 수', min_value=0, value=500, step=100, key='svm_cap',
+                help='같은 Label의 TRAIN에서 최대 이 개수만 중복 없이 무작위 선택합니다. 0은 전체 사용이며 부족한 데이터를 늘리지는 않습니다.')
         return dict(kernel=kernel, C=C, gamma=gamma.strip(), balanced=balanced,
                     normalization=norm, max_per_class=int(cap))
     a, b = st.columns(2)
-    k = a.number_input('k', min_value=1, value=5, step=1, key='knn_k')
+    k = a.number_input('k', min_value=1, value=5, step=1, key='knn_k',
+        help='예측할 때 참고할 가까운 TRAIN 스펙트럼의 개수입니다.')
     norm = b.selectbox('정규화', ['L2 normalize', 'None', 'z-score per wavenumber',
-                               'L2 normalize + z-score'], key='knn_norm')
+                               'L2 normalize + z-score'], key='knn_norm',
+        help='L2는 스펙트럼별 세기 배율을, z-score는 TRAIN의 파수별 척도 차이를 조정합니다.')
     return dict(k=int(k), normalization=norm)
 
 
@@ -228,10 +240,11 @@ def svm_overlay_figure(data):
 
 def _svm_prediction_overlay(result, row):
     if row is None:
-        st.caption('예측 결과표 왼쪽의 행 선택 칸을 클릭하면 TEST와 Top-1 클래스의 학습 평균을 겹쳐 보여줍니다.')
+        st.caption('스펙트럼 비교: 예측 결과표에서 한 행을 선택하세요.')
         return
     normalization = st.radio('비교 그래프 정규화', ['L2', 'Original'], horizontal=True,
-        format_func=lambda value: 'L2 · 모양 비교' if value == 'L2' else '원래 세기', key='svm_overlay_norm')
+        format_func=lambda value: 'L2 · 모양 비교' if value == 'L2' else '원래 세기', key='svm_overlay_norm',
+        help='이 선택은 비교 그림에만 적용됩니다. 학습 모델과 예측값은 바뀌지 않습니다.')
     try:
         data = svm_overlay_data(result, row, normalization)
     except ValueError as exc:
@@ -239,18 +252,38 @@ def _svm_prediction_overlay(result, row):
         return
     st.caption(f"선택 TEST: {data['sample_id']} · True: {data['true_label'] or '(미지정)'} · "
                f"Top-1: {data['top_class']} · score: {data['top_score']:.4f}")
-    st.caption(f"비교 곡선: 실제 학습에 사용된 Top-1 클래스 TRAIN {data['count']:,}개의 평균. "
-               'L2 표시는 각 TRAIN을 L2 정규화한 뒤 평균해 다시 정규화합니다. '
-               'SVM의 판정은 학습한 결정 경계에 기반하며, 이 평균은 시각적 확인용입니다.')
+    st.caption(f"Top-1 TRAIN 평균: {data['count']:,} spectra")
+    help_button('실제 학습에 사용된 Top-1 클래스 TRAIN의 평균과 비교합니다. '
+        'L2 표시는 각 TRAIN을 L2 정규화한 뒤 평균해 다시 정규화합니다. '
+        'SVM 판정은 학습한 결정 경계에 기반하며, 이 평균은 시각적 확인용입니다.')
     if data['zero']:
         st.warning('선택한 TEST는 0 spectrum입니다. 이 예측을 신뢰하지 마세요.')
-    figure = svm_overlay_figure(data)
-    st.pyplot(figure, dpi=300); plt.close(figure)
+    if 'prediction_view_id' not in result:
+        result['prediction_view_id'] = uuid.uuid4().hex
+    token = (result['prediction_view_id'], int(row), normalization)
+    st.image(cached_png('svm_overlay', token, lambda: svm_overlay_figure(data)), width='stretch')
+
+
+def _classification_figure(result):
+    values, names = result['matrix'], result['matrix_labels']
+    fig, ax = plt.subplots(figsize=(4.5, 3.5), dpi=300)
+    ax.imshow(values, cmap='Blues')
+    ax.set_xticks(range(len(names)), names, rotation=45, ha='right', fontsize=7)
+    ax.set_yticks(range(len(names)), names, fontsize=7)
+    ax.set(xlabel='Predicted', ylabel='True')
+    for i in range(len(names)):
+        for j in range(len(names)):
+            ax.text(j, i, str(values[i, j]), ha='center', va='center', fontsize=7,
+                    color='white' if values[i, j] > values.max()/2 else 'black')
+    fig.tight_layout()
+    return fig
 
 
 def classifier_results(tool, result):
     scores = result['scores']
-    st.markdown('**예측 결과**')
+    section_header('예측 결과', '정답 Label이 있으면 정확도와 confusion matrix를 함께 표시합니다. '
+        'SVM 결과표의 한 행을 선택하면 TEST와 Top-1 클래스 학습 평균을 비교할 수 있습니다. '
+        '점수는 학습 클래스 사이의 추정값이며 농도나 성분 함량이 아닙니다.')
     if 'accuracy' in scores:
         st.caption(f'TEST {scores["test_count"]:,} · 정답 Label {scores["labeled_count"]:,} · '
             f'Accuracy {scores["accuracy"]:.3f} · Macro F1 {scores["macro_f1"]:.3f} · '
@@ -259,7 +292,9 @@ def classifier_results(tool, result):
         st.caption(f'TEST {scores["test_count"]:,} · 정답 Label 없음: 예측만 표시')
     table, matrix = st.columns([1.8, 1])
     with table:
-        frame = prediction_table(result)
+        if '_prediction_frame' not in result:
+            result['_prediction_frame'] = prediction_table(result)
+        frame = result['_prediction_frame']
         if tool == 'svm':
             event = st.dataframe(frame, hide_index=True, width='stretch', height=min(310, 38+35*len(frame)),
                 on_select='rerun', selection_mode='single-row',
@@ -272,19 +307,10 @@ def classifier_results(tool, result):
             key=f'{tool}_download', on_click='ignore')
     with matrix:
         if result['matrix'] is not None:
-            values, names = result['matrix'], result['matrix_labels']
-            fig, ax = plt.subplots(figsize=(4.5, 3.5))
-            ax.imshow(values, cmap='Blues')
-            ax.set_xticks(range(len(names)), names, rotation=45, ha='right', fontsize=7)
-            ax.set_yticks(range(len(names)), names, fontsize=7)
-            ax.set(xlabel='Predicted', ylabel='True')
-            for i in range(len(names)):
-                for j in range(len(names)):
-                    ax.text(j, i, str(values[i, j]), ha='center', va='center', fontsize=7,
-                            color='white' if values[i, j] > values.max()/2 else 'black')
-            fig.tight_layout()
-            st.pyplot(fig)
-            plt.close(fig)
+            if 'prediction_view_id' not in result:
+                result['prediction_view_id'] = uuid.uuid4().hex
+            st.image(cached_png(tool+'_matrix', result['prediction_view_id'],
+                lambda: _classification_figure(result)), width='stretch')
     if tool == 'svm':
         _svm_prediction_overlay(result, selected_row)
     if scores['notes']:
@@ -295,12 +321,15 @@ def classifier_results(tool, result):
 
 def _data_mode(tool, pool):
     options = ['전처리 데이터', 'CSV 직접 입력'] if pool is not None else ['CSV 직접 입력']
-    mode = st.radio('데이터', options, horizontal=True, key=tool + '_input_mode')
+    mode = st.radio('데이터 가져오기', options, horizontal=True, key=tool + '_input_mode',
+        help='전처리 데이터: 입력파일 탭에서 ML로 보낸 공용 데이터를 배정합니다. '
+             'CSV 직접 입력: TRAIN/REFERENCE와 TEST 파일을 따로 업로드합니다. '
+             '직접 입력 CSV에는 Blank-gate가 자동 적용되지 않습니다.')
     if st.session_state.get(tool + '_last_input_mode') != mode:
         clear_results(st.session_state, tool)
         st.session_state[tool + '_last_input_mode'] = mode
-    if mode == 'CSV 직접 입력':
-        st.caption('Blank-gate 검토/제외를 적용하려면 입력파일 탭에서 데이터를 불러와 검토한 뒤 ML로 보내세요. 직접 입력 CSV에는 gate를 자동 적용하지 않습니다.')
+    if pool is None:
+        st.caption('전처리 데이터 없음 · 입력파일 탭에서 ML로 보내면 공용 데이터를 선택할 수 있습니다.')
     return mode == '전처리 데이터'
 
 
@@ -327,9 +356,8 @@ def _model_bytes(bundle):
 
 def classifier(tool):
     title = 'SVM' if tool == 'svm' else 'k-NN'
-    st.caption(f'{title} · 동일 전처리 조건·파수축의 TRAIN/TEST를 사용하세요.')
-    if tool == 'svm':
-        st.caption(f'SVM 예측 비교 패치 · {SVM_VIEW_PATCH}')
+    section_header(f'{title} 분류', 'TRAIN은 물질명이 알려진 학습 데이터, TEST는 예측할 데이터입니다. '
+        '두 데이터의 전처리와 파수축을 맞추세요. Labeling을 마친 뒤 모델을 학습하고 TEST 예측을 실행합니다.')
     pool = st.session_state.get('ml_pool')
     pooled = _data_mode(tool, pool)
     if pooled and not _pool_ready(pool):
@@ -344,7 +372,8 @@ def classifier(tool):
         with b:
             test_packet = inputs(tool, 'test', 'TEST CSV', svm_core.combine)
             test_labels = label_controls(tool, 'test', test_packet) if test_packet else None
-    st.markdown('**3 · 모델 학습 · TEST 예측**')
+    section_header('모델 학습 · TEST 예측', '학습 설정을 정하고 학습 버튼을 누른 뒤 TEST 예측을 실행하세요. '
+        '설정이나 TRAIN Label이 바뀌면 다시 학습해야 합니다. TEST 정답 Label은 평가할 때만 필요합니다.')
     with st.expander(f'{title} 학습 설정'):
         config = classifier_config(tool)
     train_count = len(train_packet['data'].X) if train_packet else 0
@@ -381,8 +410,7 @@ def classifier(tool):
                                           test_labels['groups'], test_packet['hashes'])
             if tool == 'svm' and 'comparison_templates' in bundle:
                 result['comparison_templates'] = bundle['comparison_templates']
-            if tool == 'svm':
-                result['prediction_view_id'] = uuid.uuid4().hex
+            result['prediction_view_id'] = uuid.uuid4().hex
             st.session_state[tool + '_result'] = result
         except Exception as exc:
             clear_results(st.session_state, tool)
@@ -395,10 +423,10 @@ def classifier(tool):
             if changed:
                 st.warning('TRAIN 데이터 또는 Label이 변경되었습니다. 현재 모델에 반영하려면 다시 학습하세요.')
         if config != bundle['metadata'].get('config'):
-            st.caption('화면 설정이 현재 모델과 다릅니다. 변경을 반영하려면 다시 학습하세요.')
+            st.info('설정 변경됨 · 모델을 다시 학습하세요.')
         with st.expander('학습 모델 정보 · 다운로드'):
             st.json({k: v for k, v in bundle['metadata'].items()
-                     if k not in ('selected_training_ids', 'training_labels', 'training_groups')})
+                     if k not in ('app_version', 'selected_training_ids', 'training_labels', 'training_groups')})
             st.download_button('학습 모델 저장 (.joblib)', data=lambda: _model_bytes(bundle),
                 file_name=f'RSLab_{tool}_model.joblib', key=tool + '_model_download', on_click='ignore')
     if st.session_state.get(tool + '_result'):
@@ -429,8 +457,37 @@ def _nnls_zip(result, index):
             f'fit_{index+1}.csv': csv_bytes(['Raman shift (cm^-1)', 'test', 'fit', 'residual'], zip(grid, y, fit, y-fit))})
 
 
+def _nnls_reference_names(refs, policy):
+    """Avoid recomputing large mapping means just to redraw a names widget."""
+    token = (refs['signature'], policy, tuple((s.name, s.source) for s in refs['data']))
+    cached = st.session_state.get('nnls_template_names_cache')
+    if cached is not None and cached[0] == token:
+        return cached[1]
+    _, names = nnls_core.reference_templates(refs['data'], policy)
+    st.session_state['nnls_template_names_cache'] = (token, names)
+    return names
+
+
+def _nnls_figure(result, index):
+    grid = result['grid']
+    spectrum = result['tests'][index]
+    y = np.interp(grid, spectrum.axis, spectrum.y)
+    fit = result['norms'][index] * (result['A'] @ result['coeff'][index])
+    fig, axes = plt.subplots(1, 2, figsize=(11, 3), dpi=300)
+    axes[0].plot(*broken_line(grid, y), label='Test')
+    axes[0].plot(*broken_line(grid, fit), label='Reconstruction')
+    axes[0].legend(fontsize=8)
+    axes[1].plot(*broken_line(grid, y-fit), color='#b44646')
+    axes[1].set_ylabel('Residual')
+    for ax in axes:
+        ax.set_xlabel('Raman shift (cm$^{-1}$)')
+    fig.tight_layout()
+    return fig
+
+
 def nnls():
-    st.caption('Sparse NNLS · REFERENCE는 순물질, TEST는 분석 시료입니다. 기여율은 농도·검출 확률이 아닙니다.')
+    section_header('Sparse NNLS 분석', 'REFERENCE는 기준 스펙트럼, TEST는 분해할 시료입니다. '
+        'REFERENCE의 비음수 조합으로 TEST를 설명합니다. 계수와 기여율은 농도나 검출 확률을 직접 의미하지 않습니다.')
     pool = st.session_state.get('ml_pool')
     if _data_mode('nnls', pool):
         if not _pool_ready(pool):
@@ -444,27 +501,32 @@ def nnls():
             refs = inputs('nnls', 'refs', 'REFERENCE CSV', nnls_core.load_paths)
         with b:
             tests = inputs('nnls', 'test', 'TEST CSV', nnls_core.load_paths)
-    st.markdown('**3 · Reference fitting**')
+    section_header('Reference fitting', '사용할 기준 스펙트럼과 설정을 선택하고 fitting을 실행하세요. '
+        '재구성과 잔차를 함께 확인하면 기준 스펙트럼으로 설명되지 않는 부분을 볼 수 있습니다.')
     with st.expander('NNLS 설정 · 후보 reference', expanded=True):
         a, b, c = st.columns([1, 2, 1.4])
         alpha = a.number_input('α (0=일반 NNLS)', min_value=0., value=.01, step=.005,
-                               format='%.5f', key='nnls_alpha')
-        policy = b.selectbox('Reference 구성', ['자동 (mapping만 파일별 평균)', '파일별 평균', '각 spectrum'], key='nnls_policy')
-        strict = c.checkbox('동일 파수축만 허용', True, key='nnls_strict')
+                               format='%.5f', key='nnls_alpha',
+            help='희소성 정규화 강도입니다. 0은 일반 NNLS, 커질수록 적은 reference를 사용하는 방향으로 유도합니다.')
+        policy = b.selectbox('Reference 구성', ['자동 (mapping만 파일별 평균)', '파일별 평균', '각 spectrum'], key='nnls_policy',
+            help='매핑을 평균 기준 스펙트럼으로 쓸지, 각 지점을 별도 기준으로 쓸지 선택합니다.')
+        strict = c.checkbox('동일 파수축만 허용', True, key='nnls_strict',
+            help='제외 구간이 있는 modified BLaPE에는 이 옵션을 사용하세요. 해제하면 연속된 축만 보간합니다.')
         selected = []
         if refs:
             try:
-                _, names = nnls_core.reference_templates(refs['data'], policy)
+                names = _nnls_reference_names(refs, policy)
                 selected = st.multiselect('후보 reference', range(len(names)), default=list(range(len(names))),
                     format_func=lambda i: names[i], key='nnls_candidates_' + signature([(n, b'') for n in names])[:12])
             except Exception as exc:
                 st.error(str(exc))
         if not strict:
-            st.caption('연속 축만 보간합니다. modified BLaPE는 동일 파수축 모드를 사용하세요.')
+            st.caption('파수축 보간 모드')
     if st.button('NNLS fitting 실행', type='primary', disabled=refs is None or tests is None or not selected, key='nnls_fit'):
         try:
             with st.spinner('Reference fitting 중…'):
                 result = analysis.fit_nnls(refs['data'], tests['data'], float(alpha), policy, selected, strict)
+            result['prediction_view_id'] = uuid.uuid4().hex
             st.session_state.nnls_result = result
         except Exception as exc:
             clear_results(st.session_state, 'nnls')
@@ -483,24 +545,14 @@ def nnls():
     st.caption(f'결과 설정 α={result["alpha"]:g} · {result["policy"]} · 동일 축={result["strict_axis"]}')
     with st.expander('Fitting · 잔차 확인'):
         index = int(st.number_input('시료 번호', 1, len(rows), 1, key='nnls_plot_index')) - 1
-        grid = result['grid']
-        spectrum = result['tests'][index]
-        y = np.interp(grid, spectrum.axis, spectrum.y)
-        fit = result['norms'][index] * (result['A'] @ result['coeff'][index])
-        fig, axes = plt.subplots(1, 2, figsize=(11, 3))
-        axes[0].plot(*broken_line(grid, y), label='Test')
-        axes[0].plot(*broken_line(grid, fit), label='Reconstruction')
-        axes[0].legend(fontsize=8)
-        axes[1].plot(*broken_line(grid, y-fit), color='#b44646')
-        axes[1].set_ylabel('Residual')
-        for ax in axes:
-            ax.set_xlabel('Raman shift (cm$^{-1}$)')
-        fig.tight_layout()
-        st.pyplot(fig)
-        plt.close(fig)
+        if 'prediction_view_id' not in result:
+            result['prediction_view_id'] = uuid.uuid4().hex
+        st.image(cached_png('nnls_fit', (result['prediction_view_id'], index),
+            lambda: _nnls_figure(result, index)), width='stretch')
     if result['similar_pairs']:
         with st.expander('유사한 reference 확인'):
-            st.caption('Cosine > 0.98: 유사한 두 계수만으로 혼합물 여부를 확정할 수 없습니다.')
+            help_button('Cosine > 0.98인 기준 스펙트럼 쌍입니다. 서로 비슷한 reference는 계수가 나뉠 수 있으므로 '
+                '기여율만으로 혼합 여부를 판단하지 말고 fitting과 잔차를 함께 확인하세요.')
             st.dataframe(pd.DataFrame(result['similar_pairs'], columns=['Reference A', 'Reference B', 'Cosine']), hide_index=True)
     st.download_button('NNLS 결과 ZIP 다운로드', data=lambda: _nnls_zip(result, index),
         file_name='RSLab_NNLS_results.zip', mime='application/zip', key='nnls_download', on_click='ignore')

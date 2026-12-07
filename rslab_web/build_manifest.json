@@ -1,16 +1,21 @@
 {
   "release": "GATE-2.7.1",
-  "built_at_utc": "2026-12-07T04:53:33+00:00",
+  "built_at_utc": "2026-12-07T06:14:45+00:00",
   "sha256": {
     "preprocess_core.py": "a2b1e647f3fa8e99529d1b108dc7097eb9e84efc1c4a5319b7941f92414c2cf9",
-    "preprocess_ui.py": "1ededd0da28e74a8d16c1f7ded37cac18fc0f4f9e8010f50e0b8c3eb48e59fa5",
+    "preprocess_ui.py": "3d32d7e5a715a5c2a5808ad52394a5f0c4ef0d356adbb6733486d492c4d289d3",
     "workflow.py": "dd1dcab53922428125f52a089e6727b49ff3a4d48b7c66c76c853e8b95af90c6",
-    "ml_ui.py": "766c494a13e889be3a04a3fa95e27ee9feb87060f04aaca73e0ba578bbe52da6",
+    "ml_ui.py": "bc98a7d648bd17315088eae1d4b9c03a386b55c8dfb0d3501cc9b6690679b1ab",
     "blank_gate_core.py": "fb985ec374e2bd7dfb53b7af8c4a0509afd62995d5e86874ecd13faa059de094",
-    "blank_gate_ui.py": "c9b2f8259092eb49878d8a600f7a4a7b56d9274fc850d202e3c889511f00e06c"
+    "blank_gate_ui.py": "59859d1db96c405561a05350c59936c03a89178ed2e8dc6d00962219347abf8e",
+    "split_ui.py": "817fa4ec6e168748316e09023a4deea8d44616b2a09dc11c362dde82feebc258",
+    "ui_helpers.py": "ddc118ec9860731af8683ea73efa5a88b7d2b5a19691f1b68df739e9ea5a4fcb",
+    "__init__.py": "2f58474c74db788e2e1d4a03f3ff6674556c4465704c95599832bbd284f22f6d"
   },
   "features": {
     "svm_prediction_overlay": "SVM-VIEW-2.7.2",
-    "input_ui_defaults": "GATE-UI-2.7.4"
-  }
+    "input_ui_defaults": "2.8.0",
+    "contextual_help": "2.8.0"
+  },
+  "app_version": "2.8.0"
 }

@@ -8,6 +8,7 @@ import json
 import subprocess
 import io
 import inspect
+import sys
 import tempfile
 import zipfile
 from pathlib import Path
@@ -18,11 +19,13 @@ import streamlit as st
 from . import preprocess_core as core
 from . import workflow
 from . import blank_gate_core as gate, blank_gate_ui, ml_ui
+from . import ui_helpers
+from .ui_helpers import APP_VERSION, cached_png, section_header, help_button
 from .common import file_pairs
 from .workflow import UploadStore, clear_ml, clear_results, make_pool
 
 INPUT_PATCH = 'GATE-2.7.1'
-UI_PATCH = 'GATE-UI-2.7.4'
+UI_PATCH = APP_VERSION
 LOADED_SOURCE_SHA256 = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
 
 
@@ -61,8 +64,9 @@ def reset_session(remove_files=False):
     st.session_state.processed = False
     st.session_state.messages = []
     st.session_state.pre_point_generation = st.session_state.get('pre_point_generation', 0) + 1
-    for key in ('export_zip', 'export_choice', 'pre_load_token'):
+    for key in ('export_zip', 'export_choice', 'pre_load_token', 'pre_pipeline_images'):
         st.session_state.pop(key, None)
+    st.session_state.get('_rslab_plot_cache', {}).pop('pre_pipeline_images', None)
     if remove_files:
         st.session_state.pre_store.clear()
         st.session_state.pre_upload_generation += 1
@@ -142,8 +146,8 @@ def _smoothing_preview(session, settings, fi, pi):
         st.caption(f'조절값: window={window}, n={order} · '
                    + (f'저장된 SG: window={current["params"].window_length}, n={current["params"].polyorder}'
                       if current else '저장된 SG 결과 없음'))
-        st.caption('미리보기는 아래 SG 칸만 바꿉니다. CSV·ML 및 다른 단계는 저장된 결과를 사용합니다. '
-                   '적용 버튼을 누르면 전체 데이터와 이후 활성 단계를 다시 계산합니다.')
+        help_button('미리보기는 아래 SG 패널만 바꿉니다. CSV·ML 및 다른 단계는 마지막 실행 결과를 사용합니다. '
+                    '적용 버튼을 누르면 전체 데이터와 이후 활성 단계를 다시 계산합니다.')
         if not preview_on:
             return None
         try:
@@ -214,13 +218,14 @@ def _result_overview(session, settings):
             else:
                 first = (pi//100)*100+1
                 st.caption(f'원본 열 순서: {first}–{min(first+99,len(item["raw"]))} / {len(item["raw"])}')
-                st.caption('번호표는 실제 위치 지도가 아닙니다.')
+                help_button('좌표가 없는 수정 매핑은 원본 열 순서의 번호표로 표시합니다. 실제 위치 지도는 아닙니다.')
                 spec = index_spec(session, fi, pi)
             key = f'pre_map_{st.session_state.pre_point_generation}_{fi}_{pi}'
             st.vega_lite_chart(spec=spec, use_container_width=True, key=key,
                 selection_mode='mapping_pick',
                 on_select=lambda: _mapping_click(key, number_key, len(item['raw'])))
-            st.caption('클릭하면 모든 단계가 같은 spectrum으로 바뀝니다. 주황 테두리: 선택 · 파랑: 포함 · 빨강: 수동 제외 · 노랑: 후보 · 회색: 확정 blank')
+            help_button('지점을 클릭하면 모든 단계가 같은 spectrum으로 바뀝니다. 주황 테두리: 선택 · 파랑: 포함 · '
+                        '빨강: 수동 제외 · 노랑: blank 후보 · 회색: 확정 blank')
         with plots:
             preview = _smoothing_preview(session, settings, fi, pi)
             _show_pipeline(session, fi, pi, preview)
@@ -228,6 +233,16 @@ def _result_overview(session, settings):
         preview = _smoothing_preview(session, settings, fi, pi)
         _show_pipeline(session, fi, pi, preview)
     _exclusion_controls(session, fi, pi)
+
+
+def _pipeline_token(session, fi, pi, preview):
+    """Small immutable identity for completed stages; never hash spectral arrays."""
+    stages = tuple((name, id(result), result.get('computed_at'), result.get('asls_computed_at'))
+                   for name, result in [('Baseline', session.asls_result),
+                       ('Smoothing', session.smoothing_result), ('BLaPE', session.blape_result),
+                       ('Final', session.final_result)] if result is not None)
+    preview_settings = None if preview is None else (preview[1], preview[2])
+    return (id(session), int(fi), int(pi), stages, preview_settings)
 
 
 def _show_pipeline(session, fi, pi, preview):
@@ -242,10 +257,11 @@ def _show_pipeline(session, fi, pi, preview):
         source = session.blape_result['input_stage']
         if source == 'AsLS':
             source = session.asls_result['params'].method if session.asls_result['params'].enabled else 'Raw'
-        st.caption(f'실제 BLaPE 입력: {source}. 패널 순서는 처리 단계 목록이며 입력 연결을 뜻하지 않습니다.')
-    figure = plot_pipeline(session, fi, pi, preview)
-    st.pyplot(figure, dpi=300)
-    plt.close(figure)
+        st.caption(f'실제 BLaPE 입력: {source}')
+    token = _pipeline_token(session, fi, pi, preview)
+    png = cached_png('pre_pipeline_images', token,
+                     lambda: plot_pipeline(session, fi, pi, preview), max_entries=2)
+    st.image(png, width='stretch')
 
 
 def _picked_spectrum(event, count):
@@ -368,7 +384,8 @@ def _exclusion_controls(session, fi, pi, key_prefix='pre'):
 
 def _input_files():
     store = st.session_state.pre_store
-    st.markdown('**1 · 입력 파일**')
+    section_header('1 · 입력 파일', '파일 선택 후 목록에 추가하세요. 여러 폴더에서 반복 추가할 수 있습니다. '
+                   '원본은 현재 세션에서 직접 삭제할 때까지 유지됩니다. Single, Mapping과 수정 매핑을 자동 판별합니다.')
     uploaded = st.file_uploader('Single / Mapping / 다중 spectrum', type=['txt', 'csv', 'dat', 'tsv'],
         accept_multiple_files=True, key=f'pre_upload_{st.session_state.pre_upload_generation}',
         help='2열 single, 좌표가 있는 mapping, 첫 열이 파수축인 다중 spectrum을 함께 넣을 수 있습니다. '
@@ -401,7 +418,8 @@ def _input_files():
         if st.button('결과만 비우기 · 입력 유지', key='pre_clear_results'):
             reset_session()
             st.rerun()
-        st.caption('원본은 직접 삭제할 때까지 현재 세션에 유지됩니다.')
+        help_button('선택 삭제·전체 삭제는 입력 목록에서 파일을 제거합니다. 결과만 비우기는 원본 목록을 유지합니다. '
+                    '데이터는 현재 브라우저 세션에서 사용되므로 필요한 결과는 다운로드하세요.')
 
 
 def _settings():
@@ -410,42 +428,49 @@ def _settings():
         with files:
             _input_files()
         with baseline:
-            st.markdown('**2 · Baseline correction**')
+            section_header('2 · Baseline correction', '전체 원본 파수 범위에서 배경을 보정합니다. AsLS 또는 arPLS를 선택하세요. '
+                           'Baseline OFF이면 이후 단계는 원본을 입력으로 사용합니다.')
             baseline_enabled = st.checkbox('Baseline correction 사용', True, key='pre_baseline_enabled')
             method = st.radio('방법', ['AsLS', 'arPLS'], horizontal=True, key='pre_baseline_method', disabled=not baseline_enabled)
             a, b, c = st.columns(3)
             lam = a.number_input('λ', min_value=1., value=1e5,
-                format='%.5g', key=f'pre_lambda_{method}', disabled=not baseline_enabled)
+                format='%.5g', key=f'pre_lambda_{method}', disabled=not baseline_enabled,
+                help='Baseline의 매끄러움을 조절합니다. 값이 클수록 더 완만한 배경을 추정합니다.')
             if method == 'AsLS':
                 p = b.number_input('ρ (p)', min_value=.000001, max_value=.999999, value=.001,
-                                   format='%.6f', key='pre_asls_p', disabled=not baseline_enabled)
+                                   format='%.6f', key='pre_asls_p', disabled=not baseline_enabled,
+                                   help='AsLS의 비대칭 가중치입니다. 작은 값은 양의 피크 아래쪽 배경을 추정하도록 유도합니다.')
                 tol = .001
             else:
                 p = .001
                 tol = b.number_input('Tolerance', min_value=.0000001, value=.001,
-                                     format='%.5g', key='pre_arpls_tol', disabled=not baseline_enabled)
+                                     format='%.5g', key='pre_arpls_tol', disabled=not baseline_enabled,
+                                     help='반복 계산의 수렴 기준입니다. 작을수록 더 엄격하게 수렴을 확인합니다.')
             niter = c.number_input('N of iterations', min_value=1, value=50,
-                                  step=1, key=f'pre_iterations_{method}', disabled=not baseline_enabled)
+                                  step=1, key=f'pre_iterations_{method}', disabled=not baseline_enabled,
+                                  help='Baseline 계산의 최대 반복 횟수입니다.')
             st.caption('원본 전체 범위·point 유지')
             with st.expander('이상치 보정 (선택)'):
                 anomaly = st.checkbox('보정 사용', False, key='pre_anomaly', disabled=not baseline_enabled)
-                st.caption('양의 spike 후보를 주변 중앙값으로 대체합니다. 좁고 강한 실제 피크도 바뀔 수 있습니다. '
-                           '기준: 주변 중앙값 + Threshold × 전체 표준편차. Window는 좌우 point 수입니다.')
+                help_button('양의 spike 후보를 주변 중앙값으로 대체합니다. 좁고 강한 실제 피크도 바뀔 수 있습니다. '
+                            '기준: 주변 중앙값 + Threshold × 전체 표준편차. Window는 좌우 point 수입니다.')
                 a, b = st.columns(2)
                 window = a.number_input('Window', min_value=1, value=5, step=1,
                                         disabled=not anomaly, key='pre_anomaly_window')
                 threshold = b.number_input('Threshold', min_value=.01, value=2., step=.1,
                                             disabled=not anomaly, key='pre_anomaly_threshold')
-            st.markdown('**3 · Smoothing · Savitzky–Golay**')
+            section_header('3 · Smoothing · Savitzky–Golay', '주변 데이터에 다항식을 맞춰 잡음을 완화합니다. '
+                           '독립된 단계로 확인·저장·ML 전달할 수 있으며 원본 파수와 point 수를 유지합니다.')
             sg_enabled = st.checkbox('Smoothing 사용', False, key='pre_sg_enabled')
             a, b = st.columns(2)
             sg_window = a.number_input('Window (points)', min_value=3, value=11, step=2,
                 disabled=not sg_enabled, key='pre_sg_window', help='3 이상의 홀수. 입력 구간의 point 수 이하여야 합니다.')
             sg_order = b.number_input('Polynomial order (n)', min_value=0, value=3, step=1,
                 disabled=not sg_enabled, key='pre_sg_order', help='다항식 차수. Window보다 작아야 합니다.')
-            st.caption('독립된 SG 결과로 확인·CSV 저장·ML 전달 가능. 원본 파수·point 유지. BLaPE를 끄고 SG만 실행할 수도 있습니다.')
+
         with blape:
-            st.markdown('**4 · BLaPE**')
+            section_header('4 · BLaPE', '기본 입력은 Baseline 결과이며 Baseline OFF이면 Raw입니다. '
+                           'SG 결과를 입력하려면 아래 옵션을 따로 켜세요. 패널의 표시 순서가 입력 연결을 뜻하지는 않습니다.')
             enabled = st.checkbox('BLaPE 실행', True, key='pre_use_blape')
             blape_use_sg = st.checkbox('BLaPE 입력에 SG 결과 사용', False,
                 disabled=not (enabled and sg_enabled), key='pre_blape_use_sg',
@@ -453,11 +478,14 @@ def _settings():
                      '이 옵션을 켜면 별도로 계산된 Smoothing 결과를 사용합니다.')
             a, b, c = st.columns(3)
             sigma = a.number_input('σ (points)', min_value=.01, value=30., step=1.,
-                                   disabled=not enabled, key='pre_sigma')
+                                   disabled=not enabled, key='pre_sigma',
+                                   help='Gaussian smoothing의 표준편차입니다. cm⁻¹가 아닌 원본 data point 단위입니다.')
             eps = b.number_input('ε', min_value=.000001, value=.25, format='%.5g',
-                                 disabled=not enabled, key='pre_eps')
+                                 disabled=not enabled, key='pre_eps',
+                                 help='BLaPE 분모를 안정화하는 기준값의 비중입니다.')
             edge = c.number_input('Edge trim', min_value=0, value=10, step=1,
-                                  disabled=not enabled, key='pre_edge')
+                                  disabled=not enabled, key='pre_edge',
+                                  help='원본 스펙트럼 양끝에서 생략할 point 수입니다. 내부 제외 경계의 자동 보호 폭과 별개입니다.')
             with st.expander('제외 구간 (modified BLaPE)'):
                 exclusion_text = st.text_input('구간: 500,540; 950,1000', '',
                                                disabled=not enabled, key='pre_exclusions')
@@ -465,12 +493,14 @@ def _settings():
                                          disabled=not enabled, key='pre_exclusion_margin')
                 guard_points = max(int(edge), (int(sg_window)//2 if sg_enabled and blape_use_sg else 0)
                                    + int(4*float(sigma)+.5) + 4)
-                st.caption(f'내부 경계 보호: 제외 구간의 양옆에서 각각 {guard_points:,} points를 추가로 생략합니다. '
-                           '여유 폭이 0이어도 적용되며, 실제 cm⁻¹ 폭은 입력 파수 간격에 따라 달라집니다. '
-                           '보호 폭은 max(Edge trim, SG 반창 + Gaussian 약 4σ + 4 points)입니다.')
+                st.caption(f'내부 경계당 자동 보호: {guard_points:,} points')
+                help_button('제외 구간 양옆에는 자동 보호 폭이 추가됩니다. 여유 폭이 0이어도 적용되며 cm⁻¹ 폭은 원본 간격에 따라 달라집니다. '
+                            '보호 폭 = max(Edge trim, SG 윈도우 반경 + Gaussian 약 4σ + 4 points). '
+                            'SG 윈도우가 11이면 반경은 5 points이고, SG를 BLaPE 입력에 연결한 경우에만 더합니다.')
             st.caption('Edge trim 후 남은 원본 파수·point 유지')
         a, b, c, d = st.columns([1.15, 1, 1, 1.7], vertical_alignment='bottom')
-        use_final = a.checkbox('5 · Final 범위 추출', False, key='pre_use_final')
+        use_final = a.checkbox('5 · Final 범위 추출', False, key='pre_use_final',
+            help='완료된 마지막 단계의 유효 범위에서 1 cm⁻¹ 간격으로 보간합니다. 양끝을 포함하며 외삽하거나 제외 구간을 연결하지 않습니다.')
         lower = b.number_input('하한 (cm⁻¹)', value=400., step=1.,
                                disabled=not use_final, key='pre_final_lower')
         upper = c.number_input('상한 (cm⁻¹)', value=1700., step=1.,
@@ -482,7 +512,7 @@ def _settings():
             final_only = right.button('Final만 재추출', key='pre_final_only', width='stretch',
                 disabled=not (use_final and existing and existing.asls_result),
                 help='완료된 마지막 단계에서 범위를 추출합니다. 다른 단계 설정 변경은 전처리 실행으로 적용하세요.')
-        st.caption('Final: 양끝 포함 · 1 cm⁻¹ 간격 (400–1700 → 제외 구간이 없으면 1,301 points). 외삽하거나 제외 구간을 연결하지 않습니다.')
+        st.caption('Final 간격 1 cm⁻¹ · 기본 400–1700 cm⁻¹ / 제외 구간이 없으면 1,301 points')
     return dict(run=run, final_only=final_only, baseline_enabled=baseline_enabled, method=method, lam=lam, p=p, tol=tol,
                 niter=int(niter), anomaly=anomaly, window=int(window), threshold=threshold,
                 enabled=enabled, sigma=sigma, eps=eps, edge=int(edge), exclusions=exclusion_text,
@@ -571,12 +601,14 @@ def _exports(session, stages):
     labels = {'exclude_confirmed': '확정 blank 제외 · 수동 제외 반영', 'all': '전체 포함 · blank/수동 제외도 모두 포함'}
     csv_policy = a.radio('CSV 포함 범위', list(labels), format_func=lambda key: labels[key], key='bg_csv_policy')
     ml_policy = b.radio('ML 포함 범위', list(labels), format_func=lambda key: labels[key], key='bg_ml_policy')
-    st.caption('포함 범위와 처리 단계는 별개입니다. 원본 전체 CSV는 전체 포함 + Raw를 선택하세요. '
-               'ML 공용 풀에는 마지막으로 보낸 결과가 들어갑니다.')
-    snapshots = {}
+    help_button('포함 범위와 처리 단계는 별개입니다. 원본 전체 CSV는 전체 포함 + Raw를 선택하세요. '
+                'ML 공용 풀에는 마지막으로 보낸 결과가 들어가며 이전 전달 데이터에 누적 추가하지 않습니다.')
+    snapshots, policy_snapshots = {}, {}
     for role, policy in [('CSV', csv_policy), ('ML', ml_policy)]:
         try:
-            snapshots[role] = gate.export_session(session, policy)
+            if policy not in policy_snapshots:
+                policy_snapshots[policy] = gate.export_session(session, policy)
+            snapshots[role] = policy_snapshots[policy]
         except ValueError as exc:
             st.info(f'{role}: {exc}')
             snapshots[role] = None
@@ -639,11 +671,7 @@ def _send_to_ml(session, stage, name, token, manual_exclusions=None):
 
 
 def deployment_status():
-    """Compare shipped release, on-disk files and modules actually imported.
-
-    No remote GitHub request: this checks the checkout serving this app.
-    Import-time fingerprints stay fixed until the Python modules restart.
-    """
+    """Verify expected, imported and on-disk sources without a remote request."""
     folder = Path(__file__).resolve().parent
     try:
         manifest = json.loads((folder / 'build_manifest.json').read_text(encoding='utf-8'))
@@ -653,12 +681,17 @@ def deployment_status():
     except (OSError, ValueError, KeyError, TypeError) as exc:
         return dict(ok=False, release=INPUT_PATCH, rows=[], error=f'배포 확인 파일을 읽을 수 없습니다: {exc}')
     rows = []
-    for module in (core, workflow, gate, blank_gate_ui, ml_ui):
+    package = sys.modules[__package__]
+    for module in (core, workflow, gate, blank_gate_ui, ml_ui, ml_ui.split_ui, ui_helpers, package):
         path = Path(module.__file__).resolve()
         rows.append(_file_status(path, getattr(module, 'INPUT_PATCH', ''),
                                  getattr(module, 'LOADED_SOURCE_SHA256', ''), expected))
     rows.append(_file_status(Path(__file__).resolve(), INPUT_PATCH, LOADED_SOURCE_SHA256, expected))
+    checked = {row['파일'] for row in rows}
+    for name in sorted(set(expected)-checked):
+        rows.append(_file_status(folder / name, '', '', expected))
     ok = (manifest.get('release') == INPUT_PATCH and compatible_input_files()
+          and manifest.get('app_version') == APP_VERSION
           and all(row['일치'] for row in rows))
     return dict(ok=ok, release=manifest.get('release', 'unknown'), rows=rows,
                 built_at=manifest.get('built_at_utc', ''), error='')
@@ -670,6 +703,7 @@ def _file_status(path, version, loaded_hash, expected):
     except OSError:
         disk_hash = ''
     wanted = expected.get(path.name, '')
+    # Keep the compatibility marker internal; the UI only shows status and hashes.
     return {'파일': path.name, '실행 버전': version,
             '기대 SHA256': wanted, '실행 SHA256': loaded_hash, '디스크 SHA256': disk_hash,
             '일치': bool(wanted and wanted == loaded_hash == disk_hash), '실제 경로': str(path)}
@@ -677,28 +711,30 @@ def _file_status(path, version, loaded_hash, expected):
 
 def _deployment_banner():
     status = deployment_status()
-    st.caption(f'입력 화면 패치 · {UI_PATCH} · Final 400–1700 / Blank Baseline·Pearson·0.97·0.90')
     if status['ok']:
-        st.success(f"적용 확인 · {INPUT_PATCH} · 실행 코드와 배포 파일 6개 일치")
+        st.success(f'현재 버전 {APP_VERSION} · 적용 완료')
     else:
-        st.warning(f"적용 확인 필요 · 실행 {INPUT_PATCH} / 배포 {status['release']}. "
-                   '파일 누락·버전 혼합·재시작 필요 여부를 아래에서 확인하세요.')
+        st.warning(f'현재 버전 {APP_VERSION} · 적용 확인 필요. 파일 업로드 또는 서버 재시작 상태를 확인하세요.')
     with st.expander('배포 적용 상태 · 파일 확인'):
-        st.caption(f"실행 중인 입력 기능: {INPUT_PATCH} · 배포 묶음: {status['release']}")
-        commit = checkout_commit()
-        st.caption(f'서버 checkout 커밋: {commit or "이 환경에서 확인할 수 없음"}')
-        st.caption('커밋이 표시되면 GitHub의 해당 브랜치 최신 커밋과 비교할 수 있습니다. '
-                   '파일 일치 표는 이번 패치의 입력·전처리·ML 전달 코드 6개를 검사합니다.')
-        if status.get('built_at'):
-            st.caption(f"패치 제작 시각 (UTC): {status['built_at']} · 앱 업데이트 시각을 뜻하지 않습니다.")
+        st.caption(f"파일 확인 {sum(row['일치'] for row in status['rows'])}/{len(status['rows'])}")
         if status['error']:
             st.warning(status['error'])
         if status['rows']:
-            st.dataframe(status['rows'], hide_index=True, width='stretch')
-        st.caption('기대값과 디스크가 다르면 이 ZIP의 파일을 같은 위치에 올리세요. '
-                   '디스크와 실행값이 다르면 Streamlit Cloud의 Manage app → Reboot app으로 재시작하세요. '
-                   '이 표는 현재 서버의 파일을 확인하며, GitHub 최신 커밋을 직접 조회하지 않습니다.')
-        st.caption('이 안내 자체가 보이지 않으면 이전 앱이 실행 중입니다. 배포 대상 저장소·브랜치·메인 파일 경로를 확인하세요.')
+            st.dataframe([{'파일': row['파일'], '상태': '일치' if row['일치'] else '확인 필요'}
+                          for row in status['rows']], hide_index=True, width='stretch')
+        help_button('파일 일치는 현재 서버에서 배포 파일·디스크 파일·실행 중인 코드를 비교한 결과입니다. '
+                    '업로드한 파일과 디스크가 다르면 같은 위치에 다시 올리세요. 디스크와 실행 코드만 다르면 '
+                    'share.streamlit.io의 앱 목록 → ⋮ → Reboot로 서버를 재시작하세요. '
+                    '브라우저 새로고침만으로 Python 모듈이 갱신되지 않을 수 있습니다.')
+        with st.expander('상세 진단'):
+            commit = checkout_commit()
+            st.caption(f'서버 커밋: {commit or "확인할 수 없음"}')
+            if status.get('built_at'):
+                st.caption(f"파일 묶음 제작 시각 (UTC): {status['built_at']}")
+            if status['rows']:
+                st.dataframe([{key: value for key, value in row.items()
+                               if key not in ('실행 버전', '실제 경로')}
+                              for row in status['rows']], hide_index=True, width='stretch')
         if st.button('적용 상태 다시 확인', key='pre_check_build'):
             st.rerun()
 
@@ -733,12 +769,12 @@ def _result_tabs():
 def render():
     _deployment_banner()
     if not compatible_input_files():
-        st.error('입력 패치의 파일 버전이 일치하지 않습니다. rslab_web 폴더의 preprocess_core.py, '
-                 'preprocess_ui.py, workflow.py, ml_ui.py, blank_gate_core.py, blank_gate_ui.py를 같은 ZIP의 파일로 교체한 뒤 앱을 재시작하세요.')
+        st.error('입력 기능의 파일 호환 상태가 일치하지 않습니다. 이번 업데이트의 모든 파일을 같은 위치에 적용하고 '
+                 '앱을 재시작하세요. 계속되면 위의 파일 확인 표를 확인하세요.')
         return
     init_state()
-    st.caption('Baseline · SG · BLaPE · Final 결과를 따로 확인·내보내기합니다. '
-               'BLaPE는 기본으로 Baseline/Raw를 사용하며, SG 결과 사용은 별도로 선택합니다.')
+    section_header('입력파일 · 전처리', '파일 추가 → 전처리 실행 → 결과 확인 → CSV 저장 또는 ML로 보내기 순서입니다. '
+                   'Baseline·SG·BLaPE·Final을 따로 확인하고 내보낼 수 있습니다. BLaPE의 SG 입력은 별도 옵션입니다.')
     settings = _settings()
     pending_sg = st.session_state.pop('pre_sg_apply_pending', False)
     if settings['run'] or pending_sg:
@@ -769,11 +805,15 @@ def render():
     with blank:
         blank_gate_ui.render(session)
     with view:
+        section_header('처리 결과 확인', '파일과 spectrum 번호 또는 mapping 지점을 선택해 Raw부터 완료된 단계까지 비교합니다. '
+                       'SG 미리보기는 적용 전 결과이며, 적용 버튼을 눌러야 저장·ML용 결과가 갱신됩니다.')
         _result_overview(session, settings)
     with export:
+        section_header('CSV · ML 내보내기', '먼저 blank·수동 제외를 반영할지 정하고, 원하는 처리 단계의 버튼을 누르세요. '
+                       'ML로 보낸 뒤 각 모델 탭에서 물질명과 TRAIN/TEST를 배정합니다.')
         _exports(session, stages)
     with log:
-        st.caption(f'{session.kind} · {len(session.items)} files · {core.VERSION}')
+        st.caption(f'{session.kind} · {len(session.items)} files')
         st.dataframe([{'파일': item['path'].name, '자동 판별': format_names[item['kind']],
                        'Spectra': len(item['raw']), '원본 points': len(item['axis']),
                        '데이터 시작 행': item.get('data_start_line'),

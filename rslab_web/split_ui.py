@@ -5,11 +5,15 @@ import csv
 import hashlib
 import io
 from collections import Counter
+from pathlib import Path
 
 import pandas as pd
 import streamlit as st
 
 from .common import csv_bytes
+from .ui_helpers import section_header, help_button
+
+LOADED_SOURCE_SHA256 = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
 from .workflow import (apply_selection, assignment_packets, assignment_rows,
                        clear_results, import_assignments, new_assignments)
 
@@ -24,9 +28,10 @@ def _csv_settings(tool, pool, state, train_name):
     with st.expander('Labeling 설정 저장 · 불러오기'):
         left, right = st.columns(2)
         with left:
-            st.download_button('Labeling CSV 저장', csv_bytes(['sample_id', 'set', 'label'],
-                zip(pool.data.sample_ids,
-                    [train_name if r == 'TRAIN' else r for r in state['roles']], state['labels'])),
+            snapshot = (tuple(pool.data.sample_ids),
+                tuple(train_name if r == 'TRAIN' else r for r in state['roles']), tuple(state['labels']))
+            st.download_button('Labeling CSV 저장', data=lambda rows=snapshot: csv_bytes(
+                ['sample_id', 'set', 'label'], zip(*rows)),
                 file_name=f'{tool}_labeling.csv', mime='text/csv', key=f'{tool}_labeling_download',
                 on_click='ignore')
             if tool != 'nnls':
@@ -57,25 +62,39 @@ def _csv_settings(tool, pool, state, train_name):
                     st.rerun()
                 except (ValueError, UnicodeError, csv.Error, AttributeError) as exc:
                     st.error(str(exc))
-        st.caption('sample_id = spectrum 식별자 · set = TRAIN/TEST · label = 물질명. 설정만 저장하며 스펙트럼 값은 포함하지 않습니다.')
+        help_button('Labeling CSV에는 sample_id(식별자), set(배정), label(물질명)만 저장됩니다. '
+            '스펙트럼 값은 포함하지 않습니다. 다른 분류 탭의 Labeling을 복사할 수도 있습니다.')
 
 
 def render(tool, pool):
     train_name = 'REFERENCE' if tool == 'nnls' else 'TRAIN'
+    if st.session_state.pop(f'{tool}_clear_assign_label', False):
+        # Clear only before the widget is created on the next run.
+        st.session_state[f'{tool}_assign_label'] = ''
     state_key = f'{tool}_pool_assignments'
     if state_key not in st.session_state or st.session_state[state_key]['pool_signature'] != pool.signature:
         st.session_state[state_key] = new_assignments(pool)
         clear_results(st.session_state, tool)
     state = st.session_state[state_key]
-    st.markdown('**1 · 데이터 선택 → Label 입력 → Set 배정**')
-    st.caption('Label은 물질명입니다 (예: alizarin). 빈칸이면 기존 Label을 유지합니다. TEST 정답 Label은 선택 사항입니다.')
+    section_header('1 · 배정할 데이터 선택', '아래 표 왼쪽 선택 칸에서 파일 또는 spectrum을 고르세요. '
+        'Ctrl/Shift로 여러 행을 선택할 수 있습니다. 파일 단위는 해당 파일의 모든 지점에 적용됩니다. '
+        '선택한 뒤 다음 단계에서 물질명과 배정 위치를 지정합니다.')
     a, b, c, d = st.columns([1, 1, 2, .9])
-    unit = a.selectbox('선택 단위', ['파일', 'Spectrum'], key=f'{tool}_assign_unit')
+    unit = a.selectbox('선택 단위', ['파일', 'Spectrum'], key=f'{tool}_assign_unit',
+        help='같은 물질의 파일을 함께 배정하려면 파일, 매핑 지점별로 다르게 배정하려면 Spectrum을 선택하세요.')
     display_roles = ['전체', '미지정', train_name, 'TEST', '제외']
-    view_role = b.selectbox('Set 보기', display_roles, key=f'{tool}_assign_filter')
+    view_role = b.selectbox('배정 상태 필터', display_roles, key=f'{tool}_assign_filter',
+        help='현재 표에 표시할 데이터만 거릅니다. 필터를 바꾸는 것만으로 배정은 바뀌지 않습니다.')
     role = 'TRAIN' if view_role == 'REFERENCE' else view_role
-    query = c.text_input('파일명 · Label 검색', '', key=f'{tool}_assign_query')
-    rows = assignment_rows(pool, state, unit, role, query)
+    query = c.text_input('파일명 · 물질명 검색', '', key=f'{tool}_assign_query',
+        help='파일명이나 기존 물질명의 일부를 입력합니다. 검색 결과 전체 적용은 모든 페이지에 걸쳐 적용됩니다.')
+    cache_token = (pool.signature, state['revision'], unit, role, query)
+    cached = st.session_state.get(f'{tool}_assignment_rows_cache')
+    if cached is None or cached[0] != cache_token:
+        rows = assignment_rows(pool, state, unit, role, query)
+        st.session_state[f'{tool}_assignment_rows_cache'] = (cache_token, rows)
+    else:
+        rows = cached[1]
     token = hashlib.sha256(repr((pool.signature, unit, role, query, state['revision'])).encode()).hexdigest()[:16]
     pages = max(1, (len(rows) + 499) // 500)
     page = int(d.number_input('페이지', min_value=1, max_value=pages, value=1,
@@ -86,27 +105,40 @@ def render(tool, pool):
     frame['set'] = frame['set'].replace({'TRAIN': train_name})
     event = st.dataframe(frame, hide_index=True, width='stretch', height=min(285, 38+35*max(1, len(frame))),
         column_config={'file': '파일', 'spectra': 'Spectrum 수', 'spectrum': 'Spectrum',
-                       'set': '현재 Set', 'label': '현재 Label'},
+                       'set': '현재 배정', 'label': '물질명 (Label)'},
         selection_mode='multi-row', on_select='rerun', key=f'{tool}_assign_table_{token}_{page}')
-    st.caption(f'검색 결과 {len(rows):,} {unit} · {page}/{pages} 페이지 (최대 500행). Ctrl/Shift로 다중선택할 수 있습니다. '
-               + ('파일 선택은 그 파일의 모든 spectrum에 적용됩니다.' if unit == '파일' else ''))
+    st.caption(f'검색 결과 {len(rows):,} {unit} · {page}/{pages} 페이지')
+    section_header('2 · 물질명 입력 후 배정',
+        ('REFERENCE는 기준 스펙트럼, TEST는 분해할 시료입니다. ' if tool == 'nnls' else
+         'TRAIN은 물질명이 알려진 학습 데이터, TEST는 예측할 데이터입니다. ')
+        + '물질명을 입력하고 아래 배정 버튼을 누르면 저장됩니다. 빈칸이면 기존 물질명을 유지합니다. '
+          'TEST 정답 물질명은 평가할 때만 필요하므로 비워 두어도 됩니다.')
     a, b = st.columns([1, 2])
     scope = a.radio('적용 범위', ['선택한 행', '검색 결과 전체'], horizontal=True,
-                     key=f'{tool}_assign_scope')
-    label = b.text_input('선택 데이터의 Label', '', placeholder='물질명 · 빈칸이면 유지',
-                          key=f'{tool}_assign_label')
+                     key=f'{tool}_assign_scope',
+        help='선택한 행은 현재 페이지에서 고른 행입니다. 검색 결과 전체는 다른 페이지를 포함한 모든 검색 결과에 적용합니다.')
+    label = b.text_input('물질명 (Label)', '', placeholder='예: alizarin · 빈칸이면 기존 값 유지',
+                          key=f'{tool}_assign_label',
+        help='하나의 물질명을 적용 대상 전체에 지정합니다. 서로 다른 물질은 나누어 배정하거나 아래 개별 수정에서 편집하세요.')
     selected = _selection_rows(event)
     chosen_rows = rows if scope == '검색 결과 전체' else [visible[i] for i in selected if 0 <= i < len(visible)]
     indices = [i for row in chosen_rows for i in row['_indices']]
     st.caption(f'적용 대상: {len(chosen_rows):,} {unit} / {len(indices):,} spectra'
                + (' · 모든 페이지 포함' if scope == '검색 결과 전체' else ''))
+    missing_labels = (sum(not str(state['labels'][i]).strip() for i in indices)
+                      if not label.strip() and tool != 'nnls' else 0)
+    if missing_labels:
+        st.info(f'TRAIN 배정에는 물질명이 필요합니다 · 미지정 {missing_labels:,}개. TEST는 Label 없이 배정할 수 있습니다.')
     a, b, c = st.columns(3)
-    for column, name, destination in [(a, f'{train_name}에 넣기', 'TRAIN'),
-                                      (b, 'TEST에 넣기', 'TEST'), (c, '배정 해제', '미지정')]:
-        if column.button(name, key=f'{tool}_assign_{destination}', disabled=not indices, width='stretch'):
+    for column, name, destination in [(a, 'REFERENCE로 배정' if tool == 'nnls' else 'TRAIN으로 배정', 'TRAIN'),
+                                      (b, 'TEST로 배정', 'TEST'), (c, '배정 해제', '미지정')]:
+        if column.button(name, key=f'{tool}_assign_{destination}',
+                disabled=not indices or (destination == 'TRAIN' and bool(missing_labels)), width='stretch',
+                help='물질명과 배정을 함께 저장합니다.' if destination != '미지정' else '배정만 해제하고 기존 물질명은 유지합니다.'):
             try:
-                count = apply_selection(pool, state, indices, destination, label)
+                count = apply_selection(pool, state, indices, destination, '' if destination == '미지정' else label)
                 clear_results(st.session_state, tool)
+                st.session_state[f'{tool}_clear_assign_label'] = True
                 st.session_state[f'{tool}_assign_notice'] = f'{count:,} spectra → {train_name if destination == "TRAIN" else destination}'
                 st.rerun()
             except ValueError as exc:
@@ -134,7 +166,9 @@ def render(tool, pool):
 
     # The committed result is deliberately placed below all editing controls.
     counts = Counter(state['roles'])
-    st.markdown('**2 · 배정 현황 확인**')
+    section_header('3 · 배정 결과', '버튼으로 저장된 배정 현황입니다. '
+        + ('REFERENCE는 기준 스펙트럼으로 사용됩니다. 아래에서 fitting을 실행하세요.' if tool == 'nnls' else
+           'TRAIN에는 모든 물질명이 필요합니다. 배정 후 아래에서 학습·예측을 실행하세요.'))
     st.caption(f'{train_name} {counts["TRAIN"]:,} · TEST {counts["TEST"]:,} · '
                f'미지정 {counts["미지정"]:,} · 제외 {counts["제외"]:,} spectra')
     summaries = Counter((label or '(Label 없음)', role) for label, role in zip(state['labels'], state['roles'])
@@ -151,5 +185,7 @@ def render(tool, pool):
     shared_files = ({pool.data.sources[i] for i, r in enumerate(state['roles']) if r == 'TRAIN'} &
                     {pool.data.sources[i] for i, r in enumerate(state['roles']) if r == 'TEST'})
     if shared_files:
-        st.caption(f'같은 파일에서 {train_name}/TEST로 나눈 파일 {len(shared_files)}개. 독립 시편 평가에는 서로 다른 시편을 사용하세요.')
+        st.caption(f'같은 파일의 {train_name}/TEST 분할: {len(shared_files)}개 파일')
+        help_button('같은 매핑의 지점을 나누어 사용할 수 있습니다. 독립 시편에 대한 성능을 평가하려면 '
+            '서로 다른 시편 또는 측정 파일을 TRAIN과 TEST에 배정하세요.')
     return train_packet, train_labels, test_packet, test_labels

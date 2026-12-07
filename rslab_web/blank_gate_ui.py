@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import csv
+import copy
 import hashlib
 import io
 import zipfile
@@ -14,6 +15,7 @@ import streamlit as st
 
 from . import blank_gate_core as gate
 from . import preprocess_core as core
+from .ui_helpers import section_header, help_button, cached_png
 
 INPUT_PATCH = 'GATE-2.7.1'
 LOADED_SOURCE_SHA256 = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
@@ -22,10 +24,14 @@ LOADED_SOURCE_SHA256 = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
 def reference_files():
     folder = Path(__file__).resolve().parents[1]/'blank_references'
     with st.expander('Reference 폴더 · Label / 사용 선택', expanded=True):
-        st.caption('blank_references 폴더의 TXT / CSV / DAT / TSV를 자동으로 찾습니다. '
-                   '파일명과 별개로 Label을 지정하고 사용할 항목을 체크하세요. 같은 Label을 여러 파일에 지정해도 됩니다.')
+        help_button('**Reference 등록**\n\nblank_references 폴더의 TXT / CSV / DAT / TSV를 자동으로 찾습니다. '
+                    '파일명과 별개로 Label을 지정하고 사용할 항목을 체크하세요. 같은 Label을 여러 파일에 지정해도 됩니다. '
+                    '수정 후 **Label · 사용 선택 적용**을 누르세요.\n\n'
+                    '적용은 현재 세션에 반영됩니다. 영구 저장하려면 Reference ZIP을 내려받아 '
+                    'blank_references의 spectrum 파일과 labels.json을 GitHub에 함께 올리세요.')
         uploads = st.file_uploader('이번 세션에 reference 추가 (선택)',
-            type=['txt', 'csv', 'dat', 'tsv'], accept_multiple_files=True, key='bg_catalog_uploads')
+            type=['txt', 'csv', 'dat', 'tsv'], accept_multiple_files=True, key='bg_catalog_uploads',
+            help='이번 브라우저 세션에만 추가합니다. 영구 등록 방법은 위 ? 도움말에서 확인하세요.')
         try:
             records = gate.discover_references(folder)
         except ValueError as exc:
@@ -90,9 +96,6 @@ def reference_files():
         st.download_button('Reference + Label 설정 ZIP 저장', data=lambda records=[dict(r) for r in loaded]: gate.reference_bundle(records),
             file_name='RSLab_blank_references_labelled.zip', mime='application/zip',
             disabled=invalid_labels or pending, on_click='ignore', key='bg_reference_download')
-        st.caption('적용은 현재 세션에 반영됩니다. 영구 저장하려면 ZIP을 풀어 GitHub 최상위 '
-                   'blank_references 폴더에 spectrum 파일과 labels.json을 함께 올리세요. '
-                   '다음 세션에서 Label과 사용 선택을 다시 불러옵니다.')
     return selected
 
 
@@ -134,6 +137,11 @@ def comparison_figure(session, result, row):
 
 
 def render(session):
+    section_header('Blank-gate · 후보 검토',
+        '**1** Reference를 선택하고 Label을 적용합니다. **2** 비교 조건을 정한 뒤 후보 검사를 누릅니다. '
+        '**3** 비교 그래프를 보고 blank 여부를 확정합니다.\n\n'
+        '높은 유사도는 후보 표시이며 자동 삭제가 아닙니다. Mapping은 각 point별로 비교합니다. '
+        '확정한 blank는 CSV·ML 내보내기에서 제외 정책을 선택했을 때 반영됩니다.')
     state = getattr(session, 'blank_gate', None)
     if state is None:
         session.blank_gate = state = dict(enabled=False, result=None, confirmed=set())
@@ -141,7 +149,8 @@ def render(session):
     # Checkbox changes already rerun the script. An additional early rerun here
     # aborts before the other result-tab containers are rebuilt, which can reset
     # the browser's active tab to the first one on the initial enable action.
-    state['enabled'] = st.checkbox('Blank-gate 사용', False, key='bg_enabled')
+    state['enabled'] = st.checkbox('Blank-gate 사용', False, key='bg_enabled',
+        help='ON이면 후보 검토 결과를 내보내기에 적용할 수 있습니다. OFF이면 blank 확정에 따른 제외를 적용하지 않습니다.')
     references = reference_files()
     options = ['Raw']
     if session.asls_result['params'].enabled:
@@ -150,7 +159,10 @@ def render(session):
         options.append('Smoothing')
     a, b, c, d = st.columns([1.2, 1, 1, 1])
     stage = a.selectbox('비교 단계', options, index=options.index('AsLS') if 'AsLS' in options else 0, key='bg_stage',
-                        format_func=lambda value: 'Baseline' if value == 'AsLS' else value)
+                        format_func=lambda value: 'Baseline' if value == 'AsLS' else value,
+        help='Raw는 원본, Baseline은 실행한 AsLS/arPLS 결과, Smoothing은 SG 결과입니다. '
+             'Reference에도 같은 실행 설정을 적용합니다. Baseline OFF이면 Raw가 기본입니다. '
+             '공통 범위에서 reference를 보간하며, 외삽하지 않고 최소 30 points를 요구합니다.')
     metric = b.selectbox('유사도', ['Pearson', 'Cosine'], key='bg_metric',
         help='Pearson: 각 spectrum의 평균을 뺀 뒤 모양을 비교합니다. 강도의 일정한 배율과 일정한 offset에 둔감합니다. '
              'Cosine도 전체 세기의 양의 일정한 배율에는 불변이지만, 평균을 빼지 않아 배경 offset의 영향이 남습니다.')
@@ -164,15 +176,8 @@ def render(session):
              '0.90이면 입력 파수 폭의 90% 이상 겹쳐야 비교하며, 부족하면 계산 불가로 둡니다. 유사도 점수와는 별개입니다.')
     cfg = gate.GateConfig(stage=stage, metric=metric, threshold=float(threshold), min_overlap=float(overlap))
     state['scan_key'] = gate.scan_key(session, references, cfg)
-    st.caption('Raw는 원본 신호 모양을 비교합니다. Baseline/SG는 reference에도 동일한 적용 설정을 계산합니다. '
-               '공통 측정 범위에서만 보간하며 외삽하지 않습니다. 최소 30 points가 필요합니다.')
-    st.caption('기본값: Baseline · Pearson · 후보 기준 0.97 · 최소 범위 겹침 0.90. Baseline OFF이면 Raw를 사용합니다. '
-               'Pearson은 평균값을 뺀 모양, Cosine은 평균값을 유지한 모양을 비교합니다. '
-               '둘 다 전체 강도 배율에 불변입니다. Pearson의 평균 제거는 기울어진 baseline 제거와 다릅니다. '
-               '0.97은 후보 검토 시작값이며 blank 확률 또는 검증된 판정 기준이 아닙니다. '
-               '레이저·용매·기판 등 측정 조건이 맞는 reference를 선택하세요.')
     if not state['enabled']:
-        st.info('Blank-gate OFF: blank 판정에 따른 제외는 적용하지 않습니다. 수동 지점 제외는 별도입니다.')
+        st.caption('OFF · blank 제외 미적용')
         return
     if st.button('Blank 후보 검사', disabled=not references, key='bg_scan', type='primary'):
         try:
@@ -198,10 +203,10 @@ def render(session):
     unscorable = sum(row['score'] is None for row in result['records'])
     st.caption(f'전체 {len(result["records"]):,} · 후보 {len(candidates):,} · 확정 blank {len(chosen):,} · '
                f'유사도 계산 불가 {unscorable:,} (짧은 겹침·평탄한 신호 등)')
-    st.caption('후보는 자동 제외하지 않습니다. 비교 후 선택 확정하거나, 후보 전체를 확정하고 예외를 복원하세요. '
-               '정상으로 복원한 항목은 이후 후보 일괄 확정에서도 보호합니다.')
     a, b = st.columns([1, 2])
-    view = a.selectbox('검토 범위', ['후보', '전체', '확정 blank', '계산 불가'], key='bg_review_view')
+    view = a.selectbox('검토 범위', ['후보', '전체', '확정 blank', '계산 불가'], key='bg_review_view',
+        help='후보는 자동 제외되지 않습니다. 선택 항목 또는 후보 전체를 확정한 뒤 예외를 복원할 수 있습니다. '
+             '정상으로 복원한 항목은 이후 후보 일괄 확정에서도 보호합니다.')
     query = b.text_input('파일 / reference 검색', '', key='bg_query').casefold().strip()
     records = [row for row in result['records'] if
                (view == '전체' or view == '후보' and row['candidate'] or
@@ -216,8 +221,9 @@ def render(session):
     table = [dict(파일=r['file'], Spectrum=r['spectrum'], x=r['x'], y=r['y'], Reference=r['reference'],
                   유사도=r['score'], 후보=r['candidate'], 확정_blank=(r['fi'],r['pi']) in chosen,
                   정상_확정=(r['fi'],r['pi']) in kept) for r in visible]
+    table_token = page_key + '_' + str(page)
     event = st.dataframe(table, hide_index=True, width='stretch', height=260,
-        on_select='rerun', selection_mode='multi-row', key='bg_review_table')
+        on_select='rerun', selection_mode='multi-row', key='bg_review_table_' + table_token)
     selected_rows = event.get('selection', {}).get('rows', []) if event else []
     selected_keys = {(visible[i]['fi'], visible[i]['pi']) for i in selected_rows if 0 <= i < len(visible)}
     a, b, c, d = st.columns(4)
@@ -230,7 +236,7 @@ def render(session):
     if d.button('확정 blank 전체 복원', disabled=not chosen, key='bg_restore_all'):
         kept.update(chosen); chosen.clear(); st.rerun()
     if visible:
-        index = st.selectbox('비교할 spectrum', range(len(visible)), key='bg_compare_row',
+        index = st.selectbox('비교할 spectrum', range(len(visible)), key='bg_compare_row_' + table_token,
             format_func=lambda i: f'{visible[i]["file"]} · {visible[i]["spectrum"]}')
         row = visible[index]
         if row['reference_index'] is None:
@@ -238,8 +244,9 @@ def render(session):
         else:
             st.caption(f'비교 reference Label: {row["reference"]} · '
                        f'파일: {result["references"][row["reference_index"]]["filename"]}')
-            figure = comparison_figure(session, result, row)
-            st.pyplot(figure, dpi=300); plt.close(figure)
+            image = cached_png('blank_comparison', (result['signature'], row['fi'], row['pi']),
+                               lambda: comparison_figure(session, result, row))
+            st.image(image, width='stretch')
         a, b = st.columns(2)
         current = (row['fi'],row['pi'])
         if a.button('현재 spectrum → blank 확정', disabled=current in chosen, key='bg_confirm_current'):
@@ -248,8 +255,9 @@ def render(session):
             chosen.discard(current); kept.add(current); st.rerun()
     else:
         st.info('이 검토 범위에 해당하는 spectrum이 없습니다. 전체 보기로 다른 spectrum도 확인할 수 있습니다.')
-    records_report = gate.report(session)
-    st.download_button('Blank 판정 기록 CSV', data=report_csv(records_report),
+    snapshot = copy.copy(session)
+    snapshot.blank_gate = dict(state, confirmed=set(chosen), kept=set(kept))
+    st.download_button('Blank 판정 기록 CSV', data=lambda: report_csv(gate.report(snapshot)),
         file_name='RSLab_blank_gate_review.csv', mime='text/csv', on_click='ignore', key='bg_review_download')
     if st.button('검토 결정 초기화', disabled=not (chosen or kept), key='bg_reset_review'):
         chosen.clear(); kept.clear(); st.rerun()
