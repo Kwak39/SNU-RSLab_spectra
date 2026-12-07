@@ -23,11 +23,84 @@
   const body = document.querySelector('tbody');
   let identity = null, rows = [], selected = [], anchor = null, revision = 0, disabled = false;
   let headerCheck = null, rowNodes = [], inputs = [], lastHeight = null;
+  let editable=false, roles=[], edits=new Map(), editors=[], editorNodes=new Map(), composing=new Set();
+  let footer=null, editCount=null, applyButton=null, lastCommit=null, baseHeight=285;
   function send(type, fields) {
     root.parent.postMessage(Object.assign({isStreamlitMessage:true,type},fields || {}),'*');
   }
   function frameHeight(height) {
     if (lastHeight !== height) {lastHeight=height; send('streamlit:setFrameHeight',{height});}
+  }
+  function syncEdits() {
+    editors.forEach(editor => {editor.disabled=disabled;});
+    if (footer) footer.hidden=!editable;
+    if (editCount) editCount.textContent=edits.size ? `미적용 ${edits.size}행 · 여러 Label을 입력한 뒤 한 번에 적용하세요.` : '표에서 Label·배정을 직접 수정할 수 있습니다.';
+    if (applyButton) applyButton.disabled=disabled || edits.size===0 || composing.size>0;
+    frameHeight(baseHeight+(editable?Math.max(74,(footer && footer.scrollHeight) || 0):0));
+  }
+  function setDraft(index,field,value) {
+    const initial=String(rows[index][field] == null ? '' : rows[index][field]);
+    const change=Object.assign({},edits.get(index) || {});
+    if (value===initial && !(field==='label' && initial==='여러 label')) delete change[field]; else change[field]=value;
+    if (Object.keys(change).length) edits.set(index,change); else edits.delete(index);
+    syncEdits();
+  }
+  function ensureFooter() {
+    if (footer || !editable) return;
+    footer=document.createElement('div'); footer.className='editor-footer';
+    const copy=document.createElement('div');
+    editCount=document.createElement('div'); editCount.className='edit-count';
+    const note=cell('div','페이지·필터 변경이나 아래 일괄 배정 전에 적용하세요.'); note.className='edit-note';
+    copy.appendChild(editCount); copy.appendChild(note);
+    applyButton=cell('button','표 변경사항 한 번에 적용'); applyButton.type='button';
+    applyButton.addEventListener('click',() => {
+      if (disabled || !edits.size || composing.size) return;
+      const changes=[...edits.entries()].sort((a,b)=>a[0]-b[0]).map(([row,change])=>Object.assign({row},change));
+      const nonce=revision+1;
+      lastCommit={identity,nonce,changes}; emit();
+    });
+    footer.appendChild(copy); footer.appendChild(applyButton); document.body.appendChild(footer);
+  }
+  function fieldEditor(index,name,record) {
+    const initial=String(record[name] == null ? '' : record[name]);
+    const input=document.createElement(name==='set' ? 'select' : 'input');
+    input.className='cell-editor'; input.setAttribute('aria-label',`${index+1}행 ${name==='set'?'배정':'물질명'}`);
+    input.setAttribute('spellcheck','false'); input.spellcheck=false;
+    input.setAttribute('autocorrect','off'); input.setAttribute('autocapitalize','off'); input.setAttribute('autocomplete','off');
+    if (name==='set') {
+      if (!roles.includes(initial)) {
+        const option=cell('option',initial ? `${initial} · 유지` : '미지정'); option.value=''; option.disabled=true; input.appendChild(option);
+      }
+      roles.forEach(value=>{const option=cell('option',value); option.value=value; input.appendChild(option);});
+    } else input.type='text';
+    input.value=name==='set' && !roles.includes(initial) ? '' : name==='label' && initial==='여러 label' ? '' : initial;
+    if (name==='label' && initial==='여러 label') input.setAttribute('placeholder','여러 Label · 입력하면 전체 변경');
+    ['click','mousedown','keydown'].forEach(type=>input.addEventListener(type,event=>event.stopPropagation()));
+    input.addEventListener(name==='set'?'change':'input',()=>setDraft(index,name,input.value));
+    input.addEventListener('compositionstart',()=>{composing.add(input);syncEdits();});
+    input.addEventListener('compositionend',()=>{composing.delete(input);setDraft(index,name,input.value);});
+    const byField=editorNodes.get(index) || {}; byField[name]=input; editorNodes.set(index,byField);
+    editors.push(input); return input;
+  }
+  function acknowledge(nonce) {
+    if (!lastCommit || !Number.isSafeInteger(nonce) || nonce!==lastCommit.nonce) return;
+    lastCommit.changes.forEach(submitted => {
+      const change=Object.assign({},edits.get(submitted.row) || {});
+      ['label','set'].forEach(field => {
+        if (!(field in submitted)) return;
+        // A later keystroke wins over an older server acknowledgement.
+        if (field in change && change[field]!==submitted[field]) return;
+        const editor=(editorNodes.get(submitted.row) || {})[field];
+        if (editor && composing.has(editor)) return;
+        delete change[field];
+        if (editor) {
+          const actual=String((rows[submitted.row] || {})[field] || '');
+          editor.value=field==='set' && !roles.includes(actual) ? '' : field==='label' && actual==='여러 label' ? '' : actual;
+        }
+      });
+      if (Object.keys(change).length) edits.set(submitted.row,change); else edits.delete(submitted.row);
+    });
+    lastCommit=null;
   }
   function syncSelection() {
     const current = new Set(selected);
@@ -42,7 +115,9 @@
   function emit() {
     revision++;
     syncSelection();
-    send('streamlit:setComponentValue',{value:{identity,rows:selected.slice(),revision},dataType:'json'});
+    const value={identity,rows:selected.slice(),revision};
+    if (lastCommit) value.edit_commit=lastCommit;
+    send('streamlit:setComponentValue',{value,dataType:'json'});
   }
   function activate(index,event) {
     if (disabled) return;
@@ -70,8 +145,13 @@
     else if (incoming>=revision) {selected=cleanRows(args.selected_rows,nextRows.length); revision=incoming;}
     // An older server rerender must not undo a more recent optimistic click.
     identity=nextIdentity; rows=nextRows; disabled=Boolean(data.disabled);
-    const height=Math.max(76,Math.min(Number(args.height)||285,600));
-    grid.style.height=(height-2)+'px'; frameHeight(height);
+    editable=Boolean(args.editable); roles=Array.isArray(args.role_options) ? args.role_options : [];
+    if (!samePage) {edits=new Map();editors=[];editorNodes=new Map();composing.clear();lastCommit=null;}
+    else acknowledge(args.acknowledged_nonce);
+    ensureFooter(); syncEdits();
+    const height=Math.max(76,Math.min(Number(args.height)||285,600)); baseHeight=height;
+    grid.style.height=(height-2)+'px'; frameHeight(height+(editable?Math.max(74,(footer && footer.scrollHeight)||0):0));
+    if (samePage) {syncSelection();return;} // Preserve draft inputs, focus and IME composition.
     const scroll=grid.scrollTop;
     head.replaceChildren(); body.replaceChildren(); rowNodes=[]; inputs=[];
     const header=document.createElement('tr');
@@ -89,7 +169,8 @@
       input.addEventListener('click',event => {event.stopPropagation(); activate(index,event);});
       selectCell.appendChild(input); row.appendChild(selectCell); inputs.push(input);
       columns.forEach(name => {
-        const element=cell('td',(record || {})[name]);
+        const element=cell('td',editable && ['label','set'].includes(name) ? '' : (record || {})[name]);
+        if (editable && ['label','set'].includes(name)) element.appendChild(fieldEditor(index,name,record || {}));
         if (name==='file') {element.className='file-cell'; element.title=String((record || {})[name] || '');}
         row.appendChild(element);
       });
@@ -111,7 +192,7 @@
       const row=document.createElement('tr'); const empty=cell('td','표시할 데이터가 없습니다.');
       empty.colSpan=columns.length+1; empty.className='empty';row.appendChild(empty);body.appendChild(row);
     }
-    syncSelection(); grid.scrollTop=scroll;
+    syncSelection(); syncEdits(); grid.scrollTop=scroll;
     if (focusedRow>=0 && rowNodes[focusedRow]) rowNodes[focusedRow].focus({preventScroll:true});
     // Rendering is deliberately read-only: emitting here would cause rerun loops.
   }

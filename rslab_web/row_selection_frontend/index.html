@@ -23,8 +23,21 @@
     .file-cell {font-weight:450;}
     tr:hover .file-cell {text-decoration:underline; text-underline-offset:3px;}
     .empty {height:68px; text-align:center; color:color-mix(in srgb,var(--text) 65%,transparent);}
+    .cell-editor {width:100%; min-width:0; border:1px solid color-mix(in srgb,var(--text) 20%,transparent);
+      border-radius:4px; padding:4px 6px; color:var(--text); background:var(--background); font:inherit; cursor:text;}
+    select.cell-editor {cursor:pointer;}
+    .cell-editor:focus {outline:2px solid var(--accent); outline-offset:-1px;}
+    .editor-footer {min-height:68px; display:flex; align-items:center; justify-content:space-between; gap:12px; padding:10px 0 0;}
+    .editor-footer[hidden] {display:none;}
+    .edit-count {font-size:12px;}
+    .edit-note {font-size:11px; opacity:.65; margin-top:4px;}
+    .editor-footer button {flex-shrink:0; border:1px solid var(--accent); border-radius:6px; padding:8px 12px;
+      background:var(--accent); color:white; font:inherit; font-size:12px; cursor:pointer;}
+    .editor-footer button:disabled {opacity:.45; cursor:default;}
+    ::spelling-error,::grammar-error {text-decoration:none;}
+    @media(max-width:550px) {.editor-footer {align-items:flex-start;flex-direction:column;} .edit-note {display:none;}}
     @media (prefers-reduced-motion:reduce) {tbody tr {transition:none;}}
   </style>
 </head>
-<body><div id="grid"><table aria-label="ML 배정할 데이터 선택" role="grid" aria-multiselectable="true"><thead></thead><tbody></tbody></table></div><script src="selection.js"></script></body>
+<body spellcheck="false"><div id="grid"><table aria-label="ML 배정할 데이터 선택" role="grid" aria-multiselectable="true"><thead></thead><tbody></tbody></table></div><script src="selection.js"></script></body>
 </html>

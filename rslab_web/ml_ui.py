@@ -71,27 +71,37 @@ def label_controls(tool, role, packet):
         rows = [dict(file=name, spectra=entry['count'],
                      label=next(iter(entry['labels'])) if len(entry['labels']) == 1 else '')
                 for name, entry in by_source.items()]
-        table = st.data_editor(pd.DataFrame(rows), hide_index=True, width='stretch', height=min(200, 38+35*len(rows)),
-            disabled=['file', 'spectra'], column_config={'file': '파일', 'spectra': 'Spectrum 수', 'label': 'Label'},
-            key=f'{key}_files_{state["revision"]}')
-        if st.button('파일 Label 적용', key=key + '_apply_files'):
-            by_source = {r['file']: str(r['label']).strip() for r in table.fillna('').to_dict('records')}
-            state['labels'] = [by_source.get(name, '') for name in data.sources]
-            state['revision'] += 1
-            clear_results(st.session_state, tool)
-            st.rerun()
+        with st.form(key=key + '_file_labels_form'):
+            table = st.data_editor(pd.DataFrame(rows), hide_index=True, width='stretch', height=min(200, 38+35*len(rows)),
+                disabled=['file', 'spectra'], column_config={'file': '파일', 'spectra': 'Spectrum 수', 'label': 'Label'},
+                key=f'{key}_files_{state["revision"]}')
+            apply_files = st.form_submit_button('파일 Label 한 번에 적용')
+        if apply_files:
+            before = {r['file']: r['label'] for r in rows}
+            updates = {r['file']: str(r['label']).strip() for r in table.fillna('').to_dict('records')
+                       if str(r['label']).strip() != before[r['file']]}
+            changed_labels = [updates.get(name, old) for name, old in zip(data.sources, state['labels'])]
+            if changed_labels != state['labels']:
+                state['labels'] = changed_labels
+                state['revision'] += 1
+                clear_results(st.session_state, tool)
+                st.rerun()
         with st.expander('개별 Label · Labeling CSV'):
             pages = max(1, (len(data.X) + 499) // 500)
             page = int(st.number_input('페이지 (500개씩)', 1, pages, 1, key=key + '_page'))
             start, stop = (page-1)*500, min(page*500, len(data.X))
-            edited = st.data_editor(pd.DataFrame(dict(sample_id=data.sample_ids[start:stop],
-                label=state['labels'][start:stop])), hide_index=True, width='stretch', height=200,
-                disabled=['sample_id'], key=f'{key}_rows_{page}_{state["revision"]}')
-            if st.button('개별 Label 저장', key=key + '_apply_rows'):
-                state['labels'][start:stop] = edited['label'].fillna('').astype(str).str.strip().tolist()
-                state['revision'] += 1
-                clear_results(st.session_state, tool)
-                st.rerun()
+            with st.form(key=key + '_spectrum_labels_form'):
+                edited = st.data_editor(pd.DataFrame(dict(sample_id=data.sample_ids[start:stop],
+                    label=state['labels'][start:stop])), hide_index=True, width='stretch', height=200,
+                    disabled=['sample_id'], key=f'{key}_rows_{page}_{state["revision"]}')
+                apply_rows = st.form_submit_button('Spectrum Label 한 번에 적용')
+            if apply_rows:
+                changed_labels = edited['label'].fillna('').astype(str).str.strip().tolist()
+                if changed_labels != state['labels'][start:stop]:
+                    state['labels'][start:stop] = changed_labels
+                    state['revision'] += 1
+                    clear_results(st.session_state, tool)
+                    st.rerun()
             ids_snapshot, labels_snapshot = tuple(data.sample_ids), tuple(state['labels'])
             st.download_button('Labeling CSV 저장', data=lambda ids=ids_snapshot, labels=labels_snapshot: csv_bytes(['sample_id', 'label'], zip(ids, labels)),
                 file_name=f'{tool}_{role}_labeling.csv', mime='text/csv', on_click='ignore', key=key + '_csv')
@@ -503,7 +513,8 @@ def classifier(tool):
     section_header('모델 학습 · TEST 예측', '학습 설정을 정하고 학습 버튼을 누른 뒤 TEST 예측을 실행하세요. '
         '설정이나 TRAIN Label이 바뀌면 다시 학습해야 합니다. TEST 정답 Label은 평가할 때만 필요합니다.',
         key=f'{tool}_training_help')
-    with st.expander(f'{title} 학습 설정'):
+    settings_panel = st.container(border=True) if tool == 'svm' else st.expander(f'{title} 학습 설정')
+    with settings_panel:
         config = classifier_config(tool)
     context = _pipeline_context(tool, pooled, pool, train_packet, test_packet, train_labels, config)
     train_count = len(train_packet['data'].X) if train_packet else 0

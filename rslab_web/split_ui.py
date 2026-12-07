@@ -25,6 +25,45 @@ def _selection_rows(event):
     return list(event.selection.rows) if event is not None else []
 
 
+def _apply_table_edits(pool, state, visible, changes, train_name='TRAIN'):
+    """Commit only edited cells, atomically, across files or individual spectra."""
+    size = len(pool.data.X)
+    if (state.get('pool_signature') != pool.signature or len(state['roles']) != size
+            or len(state['labels']) != size or not isinstance(changes, list)):
+        raise ValueError('현재 데이터와 표 편집 내용이 일치하지 않습니다.')
+    roles, labels = list(state['roles']), list(state['labels'])
+    seen, touched = set(), set()
+    for change in changes:
+        if not isinstance(change, dict) or set(change)-{'row', 'label', 'set'}:
+            raise ValueError('수정할 수 없는 표 항목입니다.')
+        row = change.get('row')
+        if type(row) is not int or not 0 <= row < len(visible) or row in seen:
+            raise ValueError('표의 행 번호가 유효하지 않거나 중복되었습니다.')
+        seen.add(row)
+        if any(not isinstance(change[field], str) for field in ('label', 'set') if field in change):
+            raise ValueError('물질명과 배정은 문자열이어야 합니다.')
+        destination = change.get('set')
+        if destination == 'REFERENCE':
+            if train_name != 'REFERENCE':
+                raise ValueError('REFERENCE는 NNLS에서 사용하세요.')
+            destination = 'TRAIN'
+        if destination is not None and destination not in ('TRAIN', 'TEST', '미지정', '제외'):
+            raise ValueError('배정은 TRAIN/REFERENCE, TEST, 미지정, 제외 중 선택하세요.')
+        for i in visible[row]['_indices']:
+            if type(i) is not int or not 0 <= i < size:
+                raise ValueError('원본 spectrum 인덱스가 유효하지 않습니다.')
+            if destination is not None:
+                roles[i] = destination
+            if 'label' in change:
+                labels[i] = change['label'].strip()
+            touched.add(i)
+    changed = sum(roles[i] != state['roles'][i] or labels[i] != state['labels'][i] for i in touched)
+    if changed:
+        state['roles'], state['labels'] = roles, labels
+        state['revision'] += 1
+    return changed
+
+
 def _csv_settings(tool, pool, state, train_name):
     with st.expander('Labeling 설정 저장 · 불러오기'):
         section_header('Labeling 설정',
@@ -79,9 +118,14 @@ def render(tool, pool):
         st.session_state[state_key] = new_assignments(pool)
         clear_results(st.session_state, tool)
     state = st.session_state[state_key]
-    section_header('1 · 배정할 데이터 선택', '체크박스 또는 파일명·행을 클릭해 선택하거나 해제하세요. '
+    section_header('1 · 데이터 선택 · Labeling', '표의 **물질명(Label)**과 **배정**을 여러 행에 직접 입력한 뒤 '
+        '**표 변경사항 한 번에 적용**을 한 번 누르세요. 입력 중에는 서버에 적용하지 않습니다. '
+        '파일 단위의 Label은 그 파일의 모든 spectrum에 적용하고, Spectrum 단위는 해당 지점만 바꿉니다. '
+        '수정하지 않은 칸은 유지하며 Label을 지워 적용하면 기존 Label도 지웁니다. '
+        '다른 페이지·검색·필터로 이동하기 전에 적용하세요.\n\n'
+        '체크박스 또는 파일명·행을 클릭해 선택하거나 해제하세요. '
         '클릭을 반복하면 여러 행이 유지되며 Ctrl/Command 클릭도 같습니다. Shift 클릭은 연속 범위를 선택합니다. '
-        '선택한 뒤 다음 단계에서 물질명과 배정 위치를 지정합니다.\n\n'
+        '같은 Label이나 배정을 일괄 적용하려면 아래 선택 항목 일괄 배정을 사용할 수도 있습니다.\n\n'
         '- **선택 단위**: 같은 물질의 파일을 함께 배정하려면 파일, Mapping 지점별로 다르게 배정하려면 Spectrum을 선택하세요. 파일 선택은 해당 파일의 모든 지점에 적용됩니다.\n'
         '- **배정 상태 필터**: 표에 표시할 데이터만 거릅니다. 필터만 바꿔서는 배정이 바뀌지 않습니다.\n'
         '- **파일명 · 물질명 검색**: 파일명이나 기존 물질명의 일부로 검색합니다. 한 페이지는 최대 500행입니다.',
@@ -107,17 +151,35 @@ def render(tool, pool):
     columns = ['file', 'spectra', 'set', 'label'] if unit == '파일' else ['file', 'spectrum', 'set', 'label']
     frame = pd.DataFrame([{name: row[name] for name in columns} for row in visible], columns=columns)
     frame['set'] = frame['set'].replace({'TRAIN': train_name})
-    event = selection_table(frame, height=min(285, 38+35*max(1, len(frame))),
+    table_key = f'{tool}_assign_table_{token}_{page}'
+    previous_commit = st.session_state.get(f'{tool}_table_commit_applied')
+    acknowledged_nonce = previous_commit[2] if previous_commit and previous_commit[0] == table_key else 0
+    event = selection_table(frame, height=min(350, 38+35*max(1, len(frame))),
         column_config={'file': '파일', 'spectra': 'Spectrum 수', 'spectrum': 'Spectrum',
                        'set': '현재 배정', 'label': '물질명 (Label)'},
-        key=f'{tool}_assign_table_{token}_{page}')
+        key=table_key, editable=True, role_options=display_roles[1:], acknowledged_nonce=acknowledged_nonce)
+    commit = (event or {}).get('edit_commit')
+    if commit:
+        receipt = (table_key, commit['identity'], commit['nonce'])
+        if previous_commit is None or previous_commit[1:] != receipt[1:]:
+            try:
+                changed = _apply_table_edits(pool, state, visible, commit['changes'], train_name)
+                st.session_state[f'{tool}_table_commit_applied'] = receipt
+                if changed:
+                    clear_results(st.session_state, tool)
+                    st.session_state[f'{tool}_assign_notice'] = f'{changed:,} spectra · 표의 Label/배정을 한 번에 저장했습니다.'
+                # A no-op (e.g. trimmed whitespace) still acknowledges the UI
+                # without changing assignments, models or their revision.
+                st.rerun()
+            except ValueError as exc:
+                st.error(str(exc))
     st.caption(f'검색 결과 {len(rows):,} {unit} · {page}/{pages} 페이지')
-    section_header('2 · 물질명 입력 후 배정',
+    section_header('2 · 선택 항목 일괄 배정',
         ('REFERENCE는 기준 스펙트럼, TEST는 분해할 시료입니다. ' if tool == 'nnls' else
          'TRAIN은 물질명이 알려진 학습 데이터, TEST는 예측할 데이터입니다. ')
         + 'TEST 정답 물질명은 평가할 때만 필요하므로 비워 두어도 됩니다.\n\n'
           '- **적용 범위**: 선택한 행은 현재 페이지에서 고른 행입니다. 검색 결과 전체는 다른 페이지를 포함한 모든 검색 결과에 적용합니다.\n'
-          '- **물질명 (Label)**: 적용 대상 전체에 같은 물질명을 지정합니다. 빈칸이면 기존 값을 유지합니다. 서로 다른 물질은 나누어 배정하거나 아래 개별 수정에서 편집하세요.\n'
+          '- **물질명 (Label)**: 적용 대상 전체에 같은 물질명을 지정합니다. 빈칸이면 기존 값을 유지합니다. 서로 다른 물질명은 위 표에 직접 입력하고 한 번에 적용하세요.\n'
           '- **배정 버튼**: 물질명과 배정을 함께 저장합니다. 배정 해제는 기존 물질명을 유지하고 배정만 지웁니다.',
         key=f'{tool}_assignment_help')
     a, b = st.columns([1, 2])
@@ -149,23 +211,6 @@ def render(tool, pool):
                 st.error(str(exc))
     if st.session_state.get(f'{tool}_assign_notice'):
         st.success(st.session_state.pop(f'{tool}_assign_notice'))
-    with st.expander('개별 Label · Set 수정'):
-        if unit != 'Spectrum':
-            st.caption('선택 단위를 Spectrum으로 바꾸면 현재 페이지에서 개별 Label과 Set을 수정할 수 있습니다.')
-        elif visible:
-            details = pd.DataFrame([dict(sample_id=pool.data.sample_ids[row['_indices'][0]],
-                set=train_name if row['set'] == 'TRAIN' else row['set'], label=row['label']) for row in visible])
-            edited = st.data_editor(details, hide_index=True, width='stretch', height=230,
-                disabled=['sample_id'], column_config={
-                    'set': st.column_config.SelectboxColumn('Set', options=display_roles[1:], required=True),
-                    'label': 'Label'}, key=f'{tool}_detail_{token}_{page}')
-            if st.button('개별 수정 저장', key=f'{tool}_detail_apply'):
-                try:
-                    import_assignments(pool, state, edited.fillna('').to_dict('records'))
-                    clear_results(st.session_state, tool)
-                    st.rerun()
-                except ValueError as exc:
-                    st.error(str(exc))
     _csv_settings(tool, pool, state, train_name)
 
     # The committed result is deliberately placed below all editing controls.
