@@ -1,23 +1,24 @@
 {
   "release": "GATE-2.7.1",
-  "built_at_utc": "2026-12-07T09:22:01+00:00",
+  "built_at_utc": "2026-12-07T10:45:34+00:00",
   "sha256": {
     "preprocess_core.py": "a2b1e647f3fa8e99529d1b108dc7097eb9e84efc1c4a5319b7941f92414c2cf9",
-    "preprocess_ui.py": "34a3c592f3f20f798b165fd80fc017c81f74886a1720559e86a873d5737de297",
+    "preprocess_ui.py": "f04143ab466dd605612c102acb4c6ef16427bea7de2ae1365272ce641073ee40",
     "workflow.py": "dd1dcab53922428125f52a089e6727b49ff3a4d48b7c66c76c853e8b95af90c6",
     "ml_ui.py": "c0820fdcb5af35e14d969dbdc3476cd978347c4b4dbae59878b487c92b490d46",
     "blank_gate_core.py": "fb985ec374e2bd7dfb53b7af8c4a0509afd62995d5e86874ecd13faa059de094",
     "blank_gate_ui.py": "0aed81ce72167477f1c646103d8c33e29c5683ef7e6a3602e826c4503264da43",
     "split_ui.py": "babd88f5720c7b532067b1319f0dace8877e6bf9c8cd6d101e579b9a2a4a850e",
-    "ui_helpers.py": "137373b0d99a3658265966b4a2251c6c93a950c41e13ae5e73c23036199e5e29",
-    "__init__.py": "3fe5f5e5406afa76ba4ebe5dbe1d83abab418f0f2ba5425a3fbbb718cc058f25",
+    "ui_helpers.py": "d43ef5a207d639ab2d68b3dec31cb6f417e8c55e807156b1dc84d87ffcb1a4f8",
+    "__init__.py": "ac1de8090466a015cf9a0c688a6d534798944f50b24899962174fc1bcbaeeefe",
     "svm_review.py": "2e3f4568ea60669da3a35b255f92adacfb22a1fb35c15a768cd5a25097836869",
     "pipeline_status.py": "a9579f33a424e064cef08752c162464724cc88fafbb2c026e28228e2551edc98",
     "row_selection.py": "60ee96cea0b770141f9d021729ca2090219b26a391a3dc304cd02ae50b3ed0c5",
-    "text_input_ui.py": "d77f39b0fa33235062fe3c43a3b5904162d8816ae9cbb6ab47df590f5abd3ee6",
-    "analysis_report.py": "e092699428922b4f14ff2572c4a626abee7d5f0aeefed7e59aafa44e4ad7c912",
+    "text_input_ui.py": "e8ee01d46a2a7309eb3d5f5b92fa652a1eed2d04865c05634f7344edb7fe5e54",
+    "analysis_report.py": "f85154a70a8a9a7a7bfb799032d49a199fc0060cb5eb4cc59428f2cfb8509a6c",
     "report_capture.py": "50fc2d862c17d8b7d6c1b58b6253711834fa12b6da0deca87a74c8f5140557c9",
-    "nnls_visualization.py": "ef2f41483291f121ab9eb2b63fa0c1c4e4ef393e0ee53d6838b7544367e62e5d"
+    "nnls_visualization.py": "6658c96312f45c345540b1c8c92dcb006692dca34dacd7e5315c75065187c664",
+    "font_support.py": "5a18d2fb7861c8519e955493e8c56202f5c00943f7b2d638f9f87ee9c8f66c51"
   },
   "features": {
     "svm_prediction_overlay": "SVM-VIEW-2.7.2",
@@ -31,11 +32,19 @@
     "analysis_markdown_report": "2.8.5",
     "nnls_contribution_visualization": "2.8.7",
     "plot_display_names": "2.8.7",
-    "svm_prediction_matrix": "2.8.7"
+    "svm_prediction_matrix": "2.8.7",
+    "typography": "2.8.8"
   },
-  "app_version": "2.8.7",
+  "app_version": "2.8.8",
   "assets": {
-    "row_selection_frontend/index.html": "29f9c3de86c4eb466ac79a230d073141de25c3a4a2a721b3bb492e45e365acb2",
-    "row_selection_frontend/selection.js": "536f3f40a6d0b049081f7071cb7a576ce3cbb3acd66c0849f7cbed807d04d7cb"
+    "row_selection_frontend/index.html": "19a1b4f7f5126d303e5a19607ac0e78bee437bd8f5fdc2cc7e895d6deeeb194c",
+    "row_selection_frontend/selection.js": "3603ad9f291f561281780d9193b5b9a14a9390d57a07c1e6c3baee21cd35b4bf",
+    "fonts/Freesentation-7Bold.woff": "2822227deb0ee17a69379732446e00ec4d7a394eb11e6db34f178cbee8dee691",
+    "fonts/arial32.exe": "85297a4d146e9c87ac6f74822734bdee5f4b2a722d7eaa584b7f2cbf76f478f6",
+    "fonts/Arial-EULA.txt": "63ff859cabfa64e520aaa29b36a41c2a3c18793d159a82d4b28d63709fc1e480",
+    "fonts/Freesentation-OFL.txt": "d592b07a70a08517d00a6b606046a1a3dce40473c870738852cf3011ad0c8820",
+    "fonts/Freesentation-4Regular.woff": "a79cd8852801f035b30982c744ab7eb08978be1bb69af4d69179570bc42f440b",
+    "fonts/Freesentation-7Bold.ttf": "5761148fd2b30ffd516fb78fea58b5b6ef73b3ad7245efd00ae4e5ca23a33509",
+    "fonts/Freesentation-4Regular.ttf": "0d5e767d3c40e449462fa5e6cbe40c03e1031e4a955acb45087ad341ecad1dc1"
   }
 }

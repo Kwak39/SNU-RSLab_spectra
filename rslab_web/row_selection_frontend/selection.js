@@ -135,6 +135,14 @@
     const samePage=identity===args.identity;
     const focusedRow=samePage && document.hasFocus() ? rowNodes.indexOf(document.activeElement) : -1;
     const nextIdentity=typeof args.identity==='string' ? args.identity : '';
+    // Same-origin component: reuse the app's bundled Korean font stylesheet.
+    // Text/selection/edit events stay independent of font loading.
+    try {
+      const source=root.parent.document.getElementById('rslab-font-style');
+      if (source && !document.getElementById('rslab-font-style')) {
+        document.head.appendChild(source.cloneNode(true));
+      }
+    } catch (error) { /* Host policies may isolate the component document. */ }
     const theme=data.theme || {};
     [['--background',theme.backgroundColor],['--secondary',theme.secondaryBackgroundColor],
       ['--text',theme.textColor],['--accent',theme.primaryColor]].forEach(([key,value]) => {

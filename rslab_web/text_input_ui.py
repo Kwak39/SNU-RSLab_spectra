@@ -109,5 +109,7 @@ def install():
     import streamlit as st
     from streamlit.components.v1 import html
 
+    from .font_support import web_css
+    st.markdown('<style id="rslab-font-style">' + web_css() + '</style>', unsafe_allow_html=True)
     st.markdown('<style>' + TEXT_INPUT_CSS + '</style>', unsafe_allow_html=True)
     html(HTML, width=0, height=0, scrolling=False, tab_index=-1)

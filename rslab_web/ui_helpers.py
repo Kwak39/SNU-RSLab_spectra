@@ -7,8 +7,9 @@ from pathlib import Path
 
 import matplotlib.pyplot as plt
 import streamlit as st
+from . import font_support
 
-APP_VERSION = '2.8.7'
+APP_VERSION = '2.8.8'
 LOADED_SOURCE_SHA256 = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
 
 
@@ -58,6 +59,7 @@ def cached_png(cache_name, token, builder, max_entries=2):
     Each namespace retains at most two plots and at most 8 MiB. Plot values
     never enter Streamlit's shared process cache, and figures always close.
     """
+    token = (APP_VERSION, token)
     caches = st.session_state.setdefault('_rslab_plot_cache', {})
     cache = caches.setdefault(cache_name, {})
     if token in cache:
@@ -66,6 +68,7 @@ def cached_png(cache_name, token, builder, max_entries=2):
         return payload
     figure = builder()
     try:
+        font_support.apply_figure(figure)
         buffer = io.BytesIO()
         figure.savefig(buffer, format='png', dpi=300)
         payload = buffer.getvalue()

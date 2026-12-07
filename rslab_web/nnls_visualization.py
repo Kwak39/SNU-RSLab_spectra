@@ -5,10 +5,10 @@ import hashlib
 from pathlib import Path
 
 import matplotlib.pyplot as plt
-from matplotlib import font_manager
 import numpy as np
 
 from .common import broken_line
+from .font_support import FONT_FAMILIES
 
 LOADED_SOURCE_SHA256 = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
 
@@ -52,10 +52,7 @@ def linear_combination(result, index, view):
 def plot_text(artist):
     """Render user plot labels literally, using an installed CJK font if available."""
     artist.set_parse_math(False)
-    fonts = {f.name for f in font_manager.fontManager.ttflist}
-    font = next((n for n in ('Noto Sans CJK KR', 'Noto Sans CJK JP', 'NanumGothic',
-        'Malgun Gothic', 'AppleGothic', 'Noto Serif CJK JP') if n in fonts), None)
-    if font: artist.set_fontfamily(font)
+    artist.set_fontfamily(FONT_FAMILIES)
     return artist
 
 

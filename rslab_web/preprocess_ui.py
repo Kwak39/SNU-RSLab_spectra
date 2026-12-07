@@ -19,7 +19,7 @@ import streamlit as st
 from . import preprocess_core as core
 from . import workflow
 from . import blank_gate_core as gate, blank_gate_ui, ml_ui
-from . import ui_helpers, pipeline_status, row_selection, text_input_ui, report_capture, analysis_report, nnls_visualization
+from . import ui_helpers, pipeline_status, row_selection, text_input_ui, report_capture, analysis_report, nnls_visualization, font_support
 from .ui_helpers import APP_VERSION, cached_png, section_header, help_button
 from .common import file_pairs
 from .workflow import UploadStore, clear_ml, clear_results, make_pool
@@ -227,6 +227,7 @@ def _result_overview(session, settings):
                 st.caption(f'원본 열 순서: {first}–{min(first+99,len(item["raw"]))} / {len(item["raw"])}')
                 spec = index_spec(session, fi, pi)
             key = f'pre_map_{st.session_state.pre_point_generation}_{fi}_{pi}'
+            spec = dict(spec, config={**spec.get('config', {}), 'font': font_support.WEB_FONT_FAMILY})
             st.vega_lite_chart(spec=spec, use_container_width=True, key=key,
                 selection_mode='mapping_pick',
                 on_select=lambda: _mapping_click(key, number_key, len(item['raw'])))
@@ -702,7 +703,7 @@ def deployment_status():
     package = sys.modules[__package__]
     for module in (core, workflow, gate, blank_gate_ui, ml_ui, ml_ui.split_ui, ml_ui.svm_review,
                    ui_helpers, pipeline_status, row_selection, text_input_ui,
-                   report_capture, analysis_report, nnls_visualization, package):
+                   report_capture, analysis_report, nnls_visualization, font_support, package):
         path = Path(module.__file__).resolve()
         rows.append(_file_status(path, getattr(module, 'INPUT_PATCH', ''),
                                  getattr(module, 'LOADED_SOURCE_SHA256', ''), expected))
@@ -710,7 +711,7 @@ def deployment_status():
     checked = {row['파일'] for row in rows}
     for name in sorted(set(expected)-checked):
         rows.append(_file_status(folder / name, '', '', expected))
-    loaded_assets = row_selection.LOADED_ASSET_SHA256
+    loaded_assets = dict(row_selection.LOADED_ASSET_SHA256, **font_support.LOADED_ASSET_SHA256)
     for name in sorted(set(assets) | set(loaded_assets)):
         if name not in loaded_assets:
             rows.append({'파일': name, '일치': False})

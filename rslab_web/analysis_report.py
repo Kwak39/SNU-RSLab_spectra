@@ -256,7 +256,7 @@ def _nnls(parts, result):
                  '별도의 잔차 cutoff를 자동 적용한 것으로 해석하지 마세요.')
 
 
-def build_markdown(tool, result, review_config=None, review_rows=None, current_context=None, app_version='2.8.7'):
+def build_markdown(tool, result, review_config=None, review_rows=None, current_context=None, app_version='2.8.8'):
     """Return UTF-8 Markdown bytes; never mutate results or evaluate a model."""
     if tool not in ('svm', 'knn', 'nnls'):
         raise ValueError('지원하는 모델은 svm, knn, nnls입니다.')
