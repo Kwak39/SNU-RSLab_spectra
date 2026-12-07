@@ -338,7 +338,7 @@ def _svm_prediction_matrices(result, aliases):
 def svm_overlay_figure(data):
     figure, axis = plt.subplots(figsize=(12.3, 3.2), dpi=300)
     for values, label, color in [(data['observed'], data.get('display_name', 'Selected TEST'), '#2878b5'),
-                                  (data['reference'], 'Top-1 TRAIN mean', '#e38a1d')]:
+                                  (data['reference'], f"{data['top_class']} · TRAIN mean (n={data['count']})", '#e38a1d')]:
         x, y = broken_line(data['axis'], values)
         axis.plot(x, y, lw=1., alpha=.9, color=color, label=label)
     axis.set(xlabel='Raman shift (cm$^{-1}$)',
@@ -368,7 +368,8 @@ def _svm_prediction_overlay(result, row):
         return
     st.caption(f"선택 TEST: {data['sample_id']} · True: {data['true_label'] or '(미지정)'} · "
                f"Top-1: {data['top_class']} · score: {data['top_score']:.4f}")
-    st.caption(f"Top-1 TRAIN 평균: {data['count']:,} spectra")
+    st.markdown(f"**예측 1순위 물질: {data['top_class']}** · 예측 확률 {data['top_score']:.1%}")
+    st.caption(f"비교 곡선: {data['top_class']}의 실제 학습 스펙트럼 {data['count']:,}개 평균. Top-1은 SVM이 가장 높은 확률로 예측한 학습 클래스입니다.")
     if data['zero']:
         st.warning('선택한 TEST는 0 spectrum입니다. 이 예측을 신뢰하지 마세요.')
     if 'prediction_view_id' not in result:

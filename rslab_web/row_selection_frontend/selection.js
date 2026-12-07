@@ -115,7 +115,7 @@
   function emit() {
     revision++;
     syncSelection();
-    const value={identity,rows:selected.slice(),revision};
+    const value={identity,rows:selected.slice(),revision,anchor};
     if (lastCommit) value.edit_commit=lastCommit;
     send('streamlit:setComponentValue',{value,dataType:'json'});
   }
@@ -152,7 +152,7 @@
       if (typeof value==='string') document.documentElement.style.setProperty(key,value);
     });
     if (theme.base) document.documentElement.style.colorScheme=theme.base==='dark' ? 'dark' : 'light';
-    if (!samePage) {selected=cleanRows(args.selected_rows,nextRows.length); anchor=null; revision=incoming;}
+    if (!samePage) {selected=cleanRows(args.selected_rows,nextRows.length); anchor=Number.isInteger(args.anchor_row) && args.anchor_row>=0 && args.anchor_row<nextRows.length ? args.anchor_row : null; revision=incoming;}
     else if (incoming>=revision) {selected=cleanRows(args.selected_rows,nextRows.length); revision=incoming;}
     // An older server rerender must not undo a more recent optimistic click.
     identity=nextIdentity; rows=nextRows; disabled=Boolean(data.disabled);
@@ -185,6 +185,7 @@
         if (name==='file') {element.className='file-cell'; element.title=String((record || {})[name] || '');}
         row.appendChild(element);
       });
+      row.addEventListener('mousedown',event => {if (event.shiftKey) event.preventDefault();});
       row.addEventListener('click',event => activate(index,event));
       row.addEventListener('keydown',event => {
         if (event.key===' ' || event.key==='Enter') {event.preventDefault();activate(index,event);}

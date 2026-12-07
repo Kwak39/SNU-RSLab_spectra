@@ -778,6 +778,8 @@ def _file_status(path, version, loaded_hash, expected):
 
 def _deployment_banner():
     status = deployment_status()
+    if st.checkbox('그림 글꼴 테스트 표시',False,key='pre_font_diagnostic'):
+        st.image(cached_png('font_diagnostic',APP_VERSION,font_support.diagnostic_figure),width='stretch')
     if status['ok']:
         st.success(f'현재 버전 {APP_VERSION} · 적용 완료')
     else:

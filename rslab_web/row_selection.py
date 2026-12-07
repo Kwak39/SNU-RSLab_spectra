@@ -43,6 +43,12 @@ def _selection(value, identity, count):
     return indices, revision
 
 
+def _anchor(value, identity, count):
+    if not isinstance(value, dict) or value.get('identity') != identity: return None
+    anchor = value.get('anchor')
+    return anchor if type(anchor) is int and 0 <= anchor < count else None
+
+
 def _edit_commit(value, identity, count, role_options):
     if not isinstance(value, dict) or value.get('identity') != identity:
         return None
@@ -92,6 +98,7 @@ def selection_table(frame, *, key, column_config, height=285, editable=False, ro
     value = _get_component()(rows=records, columns=columns,
         column_labels={name: str(column_config.get(name, name)) for name in columns},
         identity=identity, selected_rows=selected, revision=revision,
+        anchor_row=_anchor(st.session_state.get(key), identity, len(records)),
         editable=bool(editable), role_options=role_options,
         acknowledged_nonce=acknowledged_nonce,
         height=max(76, min(int(height), 600)), key=key,

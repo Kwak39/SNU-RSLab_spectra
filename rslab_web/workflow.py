@@ -218,6 +218,28 @@ def new_assignments(pool):
                 packets={})
 
 
+def copy_assignments(pool, source, target, only_unassigned=False):
+    """Snapshot Label/TRAIN/TEST assignments; NNLS displays TRAIN as REFERENCE."""
+    size = len(pool.data.X)
+    allowed = {'TRAIN','TEST','미지정','제외'}
+    for state in (source,target):
+        if (state.get('pool_signature') != pool.signature or len(state.get('roles',[])) != size
+                or len(state.get('labels',[])) != size):
+            raise ValueError('동일한 ML 공용 데이터 풀의 배정만 복사할 수 있습니다.')
+        if any(v not in allowed for v in state['roles']) or any(not isinstance(v,str) for v in state['labels']):
+            raise ValueError('Label 또는 배정 값이 올바르지 않습니다.')
+    roles, labels = list(target['roles']), list(target['labels'])
+    for i in range(size):
+        if not only_unassigned or roles[i] == '미지정':
+            roles[i], labels[i] = source['roles'][i], source['labels'][i]
+    changed = sum(a != b or c != d for a,b,c,d in zip(roles,target['roles'],labels,target['labels']))
+    if changed:
+        target['roles'],target['labels'] = roles,labels
+        target['revision'] += 1
+        target['packets'] = {}
+    return changed
+
+
 def apply_file_assignments(pool, state, records):
     by_source = {}
     for i, source in enumerate(pool.data.sources):

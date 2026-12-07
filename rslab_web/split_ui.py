@@ -16,7 +16,7 @@ from .row_selection import selection_table
 
 LOADED_SOURCE_SHA256 = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
 from .workflow import (apply_selection, assignment_packets, assignment_rows,
-                       clear_results, import_assignments, new_assignments)
+                       clear_results, import_assignments, new_assignments, copy_assignments)
 
 
 def _selection_rows(event):
@@ -78,17 +78,6 @@ def _csv_settings(tool, pool, state, train_name):
                 ['sample_id', 'set', 'label'], zip(*rows)),
                 file_name=f'{tool}_labeling.csv', mime='text/csv', key=f'{tool}_labeling_download',
                 on_click='ignore')
-            if tool != 'nnls':
-                other = 'knn' if tool == 'svm' else 'svm'
-                other_state = st.session_state.get(f'{other}_pool_assignments')
-                available = other_state is not None and other_state['pool_signature'] == pool.signature
-                if st.button(f'{"k-NN" if other == "knn" else "SVM"}의 Labeling 복사',
-                             disabled=not available, key=f'{tool}_copy_labeling'):
-                    for field in ('roles', 'labels'):
-                        state[field] = list(other_state[field])
-                    state['revision'] += 1
-                    clear_results(st.session_state, tool)
-                    st.rerun()
         with right:
             uploaded = st.file_uploader('Labeling CSV', type=['csv'], key=f'{tool}_labeling_upload')
             if st.button('Labeling 불러오기', disabled=uploaded is None, key=f'{tool}_labeling_import'):
@@ -108,6 +97,32 @@ def _csv_settings(tool, pool, state, train_name):
                     st.error(str(exc))
 
 
+def _copy_from_model(tool, pool, state):
+    names = {'svm':'SVM','knn':'k-NN','nnls':'NNLS'}
+    available = [other for other in names if other != tool
+        and st.session_state.get(f'{other}_pool_assignments',{}).get('pool_signature') == pool.signature]
+    with st.expander('다른 모델의 Label · 배정 가져오기'):
+        st.caption('선택한 모델의 현재 Label과 배정을 복사합니다. TRAIN ↔ NNLS REFERENCE, TEST ↔ TEST로 대응합니다. '
+            '버튼을 누를 때만 적용하며, 복사 후 각 모델에서 따로 수정할 수 있습니다. 학습 모델이나 예측 결과는 복사하지 않습니다.')
+        if not available:
+            st.caption('다른 모델에서 같은 공용 데이터에 Label/배정을 저장하면 가져올 수 있습니다.')
+            return
+        a,b,c = st.columns([1,1.5,1])
+        source = a.selectbox('가져올 모델',available,format_func=lambda v:names[v],key=f'{tool}_copy_source')
+        only_empty = b.checkbox('현재 미지정 항목만 채우기',False,key=f'{tool}_copy_unassigned')
+        if c.button('현재 모델에 복사',key=f'{tool}_copy_labeling'):
+            try:
+                previous_train = [(i,label) for i,(role,label) in enumerate(zip(state['roles'],state['labels'])) if role == 'TRAIN']
+                changed = copy_assignments(pool,st.session_state[f'{source}_pool_assignments'],state,only_empty)
+                if changed:
+                    clear_results(st.session_state,tool)
+                    current_train = [(i,label) for i,(role,label) in enumerate(zip(state['roles'],state['labels'])) if role == 'TRAIN']
+                    if current_train != previous_train: st.session_state.pop(f'{tool}_bundle',None)
+                st.session_state[f'{tool}_assign_notice'] = f'{names[source]} → {names[tool]} · {changed:,} spectra의 Label/배정을 복사했습니다.'
+                st.rerun()
+            except ValueError as exc: st.error(str(exc))
+
+
 def render(tool, pool):
     train_name = 'REFERENCE' if tool == 'nnls' else 'TRAIN'
     if st.session_state.pop(f'{tool}_clear_assign_label', False):
@@ -118,6 +133,7 @@ def render(tool, pool):
         st.session_state[state_key] = new_assignments(pool)
         clear_results(st.session_state, tool)
     state = st.session_state[state_key]
+    _copy_from_model(tool,pool,state)
     section_header('1 · 데이터 선택 · Labeling', '표의 **물질명(Label)**과 **배정**을 여러 행에 직접 입력한 뒤 '
         '**표 변경사항 한 번에 적용**을 한 번 누르세요. 입력 중에는 서버에 적용하지 않습니다. '
         '파일 단위의 Label은 그 파일의 모든 spectrum에 적용하고, Spectrum 단위는 해당 지점만 바꿉니다. '
@@ -173,7 +189,9 @@ def render(tool, pool):
                 st.rerun()
             except ValueError as exc:
                 st.error(str(exc))
-    st.caption(f'검색 결과 {len(rows):,} {unit} · {page}/{pages} 페이지')
+    selected_count = len(_selection_rows(event))
+    st.caption(f'검색 결과 {len(rows):,} {unit} · {page}/{pages} 페이지 · 선택 {selected_count:,}행')
+    st.caption('범위 선택: 첫 파일 클릭 → Shift를 누른 채 마지막 파일 클릭 → 아래 TRAIN / TEST / REFERENCE 일괄 배정. 선택 범위는 현재 페이지입니다.')
     section_header('2 · 선택 항목 일괄 배정',
         ('REFERENCE는 기준 스펙트럼, TEST는 분해할 시료입니다. ' if tool == 'nnls' else
          'TRAIN은 물질명이 알려진 학습 데이터, TEST는 예측할 데이터입니다. ')
@@ -195,12 +213,12 @@ def render(tool, pool):
     missing_labels = (sum(not str(state['labels'][i]).strip() for i in indices)
                       if not label.strip() and tool != 'nnls' else 0)
     if missing_labels:
-        st.info(f'TRAIN 배정에는 물질명이 필요합니다 · 미지정 {missing_labels:,}개. TEST는 Label 없이 배정할 수 있습니다.')
+        st.info(f'TRAIN으로 먼저 배정할 수 있습니다. 학습 전 물질명을 입력하세요 · Label 미지정 {missing_labels:,}개.')
     a, b, c = st.columns(3)
     for column, name, destination in [(a, 'REFERENCE로 배정' if tool == 'nnls' else 'TRAIN으로 배정', 'TRAIN'),
                                       (b, 'TEST로 배정', 'TEST'), (c, '배정 해제', '미지정')]:
         if column.button(name, key=f'{tool}_assign_{destination}',
-                disabled=not indices or (destination == 'TRAIN' and bool(missing_labels)), width='stretch'):
+                disabled=not indices, width='stretch'):
             try:
                 count = apply_selection(pool, state, indices, destination, '' if destination == '미지정' else label)
                 clear_results(st.session_state, tool)

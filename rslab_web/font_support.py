@@ -8,6 +8,8 @@ import ctypes
 import ctypes.util
 from functools import lru_cache
 import hashlib
+import math
+import re
 from pathlib import Path
 import tempfile
 
@@ -101,10 +103,88 @@ def configure():
     return tuple(FONT_FAMILIES)
 
 
+_KOREAN = re.compile(r'[\u1100-\u11ff\u3130-\u318f\ua960-\ua97f\uac00-\ud7ff]')
+_RUNS = re.compile(r'[\u1100-\u11ff\u3130-\u318f\ua960-\ua97f\uac00-\ud7ff]+|[^\u1100-\u11ff\u3130-\u318f\ua960-\ua97f\uac00-\ud7ff]+')
+
+
+@lru_cache(maxsize=8)
+def _arial_path(bold=False, italic=False):
+    return font_manager.findfont(font_manager.FontProperties(family='Arial',
+        weight='bold' if bold else 'normal', style='italic' if italic else 'normal'), fallback_to_default=False)
+
+
+def _explicit_runs(text, properties):
+    weight = properties.get_weight()
+    bold = (weight if isinstance(weight, (int, float)) else font_manager.weight_dict.get(weight,400)) >= 600
+    for run in _RUNS.findall(text):
+        prop = properties.copy()
+        if _KOREAN.search(run):
+            prop.set_file(FONT_DIR/('Freesentation-7Bold.ttf' if bold else 'Freesentation-4Regular.ttf'))
+        else:
+            prop.set_file(_arial_path(bold, properties.get_style() in ('italic','oblique')))
+        yield run, prop
+
+
+def _install_explicit_renderer(figure):
+    """Render Korean/Latin runs from exact TTF files, without family fallback.
+
+    Measurement and drawing use the same runs so rotated ticks and mixed labels
+    retain their alignment. The adapter is local to this figure's Agg renderer.
+    """
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    if not isinstance(figure.canvas, FigureCanvasAgg): FigureCanvasAgg(figure)
+    renderer = figure.canvas.get_renderer()
+    if getattr(renderer, '_rslab_explicit_fonts', False): return renderer
+    measure = renderer.get_text_width_height_descent
+    draw = renderer.draw_text
+    def metrics(text, prop, ismath):
+        if ismath or not _KOREAN.search(text): return measure(text, prop, ismath)
+        values = [measure(run, font, False) for run,font in _explicit_runs(text, prop)]
+        descent = max((v[2] for v in values), default=0)
+        return sum(v[0] for v in values), max((v[1]-v[2] for v in values),default=0)+descent, descent
+    def draw_text(gc, x, y, text, prop, angle, ismath=False, mtext=None):
+        if ismath or not _KOREAN.search(text):
+            return draw(gc,x,y,text,prop,angle,ismath=ismath,mtext=mtext)
+        advance = 0.
+        radians = math.radians(angle)
+        for run,font in _explicit_runs(text,prop):
+            draw(gc,x+advance*math.cos(radians),y-advance*math.sin(radians),run,font,angle,ismath=False,mtext=None)
+            advance += measure(run,font,False)[0]
+    renderer.get_text_width_height_descent = metrics
+    renderer.draw_text = draw_text
+    renderer._rslab_explicit_fonts = True
+    return renderer
+
+
 def apply_figure(figure):
-    """Preserve sizes and weights, replacing prior per-artist font overrides."""
+    """Export-safe exact TTF rendering, including Korean/English in one label."""
     configure()
-    for artist in figure.findobj(match=Text): artist.set_fontfamily(FONT_FAMILIES)
+    figure.set_dpi(300)
+    korean = False
+    for artist in figure.findobj(match=Text):
+        artist.set_fontfamily(FONT_FAMILIES)
+        # Explicit Latin path also makes this cache key differ from old metrics.
+        weight = artist.get_fontweight()
+        bold = (weight if isinstance(weight,(int,float)) else font_manager.weight_dict.get(weight,400)) >= 600
+        properties = artist.get_fontproperties().copy()
+        properties.set_file(_arial_path(bold,artist.get_fontstyle() in ('italic','oblique')))
+        artist.set_fontproperties(properties)
+        if _KOREAN.search(artist.get_text()):
+            artist.set_parse_math(False)
+            korean = True
+    _install_explicit_renderer(figure)
+    if korean:
+        # Recalculate margins using the exact-font measurements before saving.
+        figure.tight_layout()
+    return figure
+
+
+def diagnostic_figure():
+    import matplotlib.pyplot as plt
+    figure, axis = plt.subplots(figsize=(8,2.2),dpi=300)
+    axis.axis('off')
+    axis.text(.02,.72,'한글 정상 출력 · Freesentation 4 / Arial 123',fontsize=14)
+    axis.text(.02,.34,'굵은 한글 확인 · Freesentation 7 / Arial Bold',fontsize=14,fontweight='bold')
     return figure
 
 
